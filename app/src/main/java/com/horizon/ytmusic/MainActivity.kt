@@ -45,6 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.horizon.ytmusic.data.EqPreset
 import com.horizon.ytmusic.data.LyricsResult
+import com.horizon.ytmusic.data.PlaybackInfo
 import com.horizon.ytmusic.data.ThemeCssGenerator
 import com.horizon.ytmusic.media.HorizonPlaybackService
 import com.horizon.ytmusic.ui.HorizonRemoteMiniBar
@@ -166,8 +167,9 @@ class MainActivity : ComponentActivity() {
                 var lyricsRefreshNonce by remember { mutableStateOf(0) }
                 var artistLogoUrl by remember { mutableStateOf<String?>(null) }
                 var remoteBarCollapsed by remember { mutableStateOf(false) }
+                var lyricsUseRemotePref by remember { mutableStateOf<Boolean?>(null) }
 
-                // Pick the active paired PC (preferring one currently playing) for the main-view remote bar
+                // Pick the active paired PC (preferring one currently playing) for remote bar & remote lyrics
                 val activeRemotePeerAndStatus = remember(discoveredPeers, peerStatuses, settings.pairedPins) {
                     val paired = discoveredPeers.filter { settings.pairedPins.containsKey(it.deviceId) }
                     val withTrack = paired.mapNotNull { p ->
@@ -175,6 +177,32 @@ class MainActivity : ComponentActivity() {
                         if (st != null && st.title.isNotBlank()) p to st else null
                     }
                     withTrack.firstOrNull { it.second.playing } ?: withTrack.firstOrNull()
+                }
+
+                // Auto-follow PC lyrics if phone isn't playing, unless user explicitly chose a source
+                val lyricsUseRemote = when {
+                    activeRemotePeerAndStatus == null -> false
+                    lyricsUseRemotePref != null -> lyricsUseRemotePref == true
+                    playbackInfo.isPlaying -> false
+                    activeRemotePeerAndStatus.second.playing -> true
+                    playbackInfo.title.isBlank() -> true
+                    else -> false
+                }
+
+                val activeLyricsPlaybackInfo = remember(lyricsUseRemote, playbackInfo, activeRemotePeerAndStatus) {
+                    val remote = activeRemotePeerAndStatus?.second
+                    if (lyricsUseRemote && remote != null) {
+                        PlaybackInfo(
+                            title = remote.title,
+                            artist = remote.artist,
+                            artworkUrl = remote.artUrl,
+                            isPlaying = remote.playing,
+                            positionSec = remote.position,
+                            durationSec = remote.duration,
+                        )
+                    } else {
+                        playbackInfo
+                    }
                 }
 
                 // Apply theme & progress bar CSS whenever settings or album art color change
@@ -197,16 +225,16 @@ class MainActivity : ComponentActivity() {
                     app.equalizer.apply(settings.eqEnabled, settings.eqBandGainsDb)
                 }
 
-                // Fetch synced lyrics & band logo when track changes
-                LaunchedEffect(playbackInfo.trackKey, lyricsRefreshNonce) {
-                    val key = playbackInfo.trackKey
+                // Fetch synced lyrics & band logo when active lyrics track (phone or remote PC) changes
+                LaunchedEffect(activeLyricsPlaybackInfo.trackKey, lyricsRefreshNonce) {
+                    val key = activeLyricsPlaybackInfo.trackKey
                     if (key.isBlank()) {
                         lyricsState = LyricsResult(trackKey = "")
                         artistLogoUrl = null
                     } else {
                         lyricsState = LyricsResult(trackKey = key, loading = true)
-                        lyricsState = app.lyricsRepository.fetchLyrics(playbackInfo)
-                        artistLogoUrl = app.artistLogoRepository.fetchArtistLogo(playbackInfo.cleanArtist)
+                        lyricsState = app.lyricsRepository.fetchLyrics(activeLyricsPlaybackInfo)
+                        artistLogoUrl = app.artistLogoRepository.fetchArtistLogo(activeLyricsPlaybackInfo.cleanArtist)
                     }
                 }
 
@@ -278,6 +306,9 @@ class MainActivity : ComponentActivity() {
                     if (isStudioOpen) {
                         HorizonStudioSheet(
                             playbackInfo = playbackInfo,
+                            remotePeer = activeRemotePeerAndStatus?.first,
+                            remoteStatus = activeRemotePeerAndStatus?.second,
+                            lyricsUseRemote = lyricsUseRemote,
                             settings = settings,
                             lyrics = lyricsState,
                             artistLogoUrl = artistLogoUrl,
@@ -290,7 +321,17 @@ class MainActivity : ComponentActivity() {
                             discoveredPeers = discoveredPeers,
                             peerStatuses = peerStatuses,
                             onDismiss = { isStudioOpen = false },
-                            onSeekTo = { sec -> app.playbackController.seekTo(sec) },
+                            onSelectLyricsSource = { useRemote -> lyricsUseRemotePref = useRemote },
+                            onSeekTo = { sec ->
+                                val remotePeer = activeRemotePeerAndStatus?.first
+                                if (lyricsUseRemote && remotePeer != null) {
+                                    uiScope.launch {
+                                        app.connectManager.sendRemoteControl(remotePeer, "Seek", sec)
+                                    }
+                                } else {
+                                    app.playbackController.seekTo(sec)
+                                }
+                            },
                             onRefreshLyrics = { lyricsRefreshNonce += 1 },
                             onSelectTheme = { preset ->
                                 app.prefsStore.update { it.copy(themePreset = preset) }

@@ -123,6 +123,9 @@ private enum class StudioTab(val label: String, val icon: ImageVector) {
 @Composable
 fun HorizonStudioSheet(
     playbackInfo: PlaybackInfo,
+    remotePeer: DiscoveredPeer?,
+    remoteStatus: RemoteNowPlaying?,
+    lyricsUseRemote: Boolean,
     settings: HorizonSettings,
     lyrics: LyricsResult,
     artistLogoUrl: String?,
@@ -135,6 +138,7 @@ fun HorizonStudioSheet(
     discoveredPeers: List<DiscoveredPeer>,
     peerStatuses: Map<String, RemoteNowPlaying>,
     onDismiss: () -> Unit,
+    onSelectLyricsSource: (Boolean) -> Unit,
     onSeekTo: (Double) -> Unit,
     onRefreshLyrics: () -> Unit,
     onSelectTheme: (ThemePreset) -> Unit,
@@ -268,9 +272,13 @@ fun HorizonStudioSheet(
                 when (StudioTab.entries[selectedTab]) {
                     StudioTab.LYRICS -> LyricsTabContent(
                         playbackInfo = playbackInfo,
+                        remotePeer = remotePeer,
+                        remoteStatus = remoteStatus,
+                        useRemote = lyricsUseRemote,
                         lyrics = lyrics,
                         artistLogoUrl = artistLogoUrl,
                         logoMode = settings.artistLogoMode,
+                        onSelectSource = onSelectLyricsSource,
                         onSelectLogoMode = onSelectLogoMode,
                         onSeekTo = onSeekTo,
                         onRefresh = onRefreshLyrics,
@@ -323,16 +331,75 @@ fun HorizonStudioSheet(
 @Composable
 private fun LyricsTabContent(
     playbackInfo: PlaybackInfo,
+    remotePeer: DiscoveredPeer?,
+    remoteStatus: RemoteNowPlaying?,
+    useRemote: Boolean,
     lyrics: LyricsResult,
     artistLogoUrl: String?,
     logoMode: ArtistLogoMode,
+    onSelectSource: (Boolean) -> Unit,
     onSelectLogoMode: (ArtistLogoMode) -> Unit,
     onSeekTo: (Double) -> Unit,
     onRefresh: () -> Unit,
 ) {
-    var syncOffsetSec by remember(playbackInfo.trackKey) { mutableStateOf(0.0) }
+    val activeRemote = useRemote && remotePeer != null && remoteStatus != null
+    val remoteLivePos = if (remoteStatus != null) rememberInterpolatedPosition(remoteStatus, stepMs = 250L) else 0.0
+    val displayInfo = if (activeRemote && remoteStatus != null) {
+        PlaybackInfo(
+            title = remoteStatus.title,
+            artist = remoteStatus.artist,
+            artworkUrl = remoteStatus.artUrl,
+            isPlaying = remoteStatus.playing,
+            positionSec = remoteLivePos,
+            durationSec = remoteStatus.duration,
+        )
+    } else {
+        playbackInfo
+    }
+    var syncOffsetSec by remember(displayInfo.trackKey) { mutableStateOf(0.0) }
 
     Column(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+        // Lyrics source switcher (This Phone vs Connected PC)
+        if (remotePeer != null && remoteStatus != null && remoteStatus.title.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = !activeRemote,
+                    onClick = { onSelectSource(false) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Smartphone, contentDescription = null, modifier = Modifier.size(15.dp))
+                    },
+                    label = { Text("This Phone", fontSize = 11.5.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AuroraSky.copy(alpha = 0.24f),
+                        selectedLabelColor = AuroraTeal,
+                        selectedLeadingIconColor = AuroraTeal,
+                    ),
+                )
+                FilterChip(
+                    selected = activeRemote,
+                    onClick = { onSelectSource(true) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Computer, contentDescription = null, modifier = Modifier.size(15.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (remoteStatus.playing) "${remotePeer.deviceName} · Live" else remotePeer.deviceName,
+                            fontSize = 11.5.sp,
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AuroraTeal.copy(alpha = 0.24f),
+                        selectedLabelColor = AuroraTeal,
+                        selectedLeadingIconColor = AuroraTeal,
+                    ),
+                )
+            }
+        }
+
         // Now Playing + Stylized Artist Logo Header
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -344,9 +411,9 @@ private fun LyricsTabContent(
                 modifier = Modifier.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (playbackInfo.artworkUrl.isNotBlank()) {
+                if (displayInfo.artworkUrl.isNotBlank()) {
                     AsyncImage(
-                        model = playbackInfo.artworkUrl,
+                        model = displayInfo.artworkUrl,
                         contentDescription = "Album art",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)),
@@ -355,7 +422,7 @@ private fun LyricsTabContent(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = playbackInfo.title.ifBlank { "Nothing playing yet" },
+                        text = displayInfo.title.ifBlank { "Nothing playing yet" },
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
@@ -367,7 +434,7 @@ private fun LyricsTabContent(
                     if (showLogo) {
                         AsyncImage(
                             model = artistLogoUrl,
-                            contentDescription = playbackInfo.cleanArtist,
+                            contentDescription = displayInfo.cleanArtist,
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.CenterStart,
                             modifier = Modifier.height(26.dp).fillMaxWidth(0.75f),
@@ -375,7 +442,7 @@ private fun LyricsTabContent(
                         if (logoMode == ArtistLogoMode.LOGO_TEXT) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = playbackInfo.cleanArtist,
+                                text = displayInfo.cleanArtist,
                                 fontSize = 11.sp,
                                 color = TextMuted,
                                 maxLines = 1,
@@ -384,7 +451,7 @@ private fun LyricsTabContent(
                         }
                     } else {
                         Text(
-                            text = playbackInfo.cleanArtist.ifBlank { "Start a track in YouTube Music" },
+                            text = displayInfo.cleanArtist.ifBlank { "Start a track in YouTube Music" },
                             fontSize = 13.sp,
                             color = AuroraSky,
                             maxLines = 1,
@@ -429,7 +496,8 @@ private fun LyricsTabContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "LRCLIB SYNCED · ${formatClock(playbackInfo.positionSec)}",
+                    text = (if (activeRemote && remotePeer != null) "${remotePeer.deviceName.uppercase()} SYNC · " else "LRCLIB SYNCED · ") +
+                        formatClock(displayInfo.positionSec),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = AuroraTeal,
@@ -476,9 +544,9 @@ private fun LyricsTabContent(
             contentAlignment = Alignment.Center,
         ) {
             when {
-                playbackInfo.title.isBlank() -> {
+                displayInfo.title.isBlank() -> {
                     Text(
-                        text = "Play any song to load live synced lyrics from LRCLIB and band logos from TheAudioDB.",
+                        text = "Play any song on your phone or paired PC to load live synced lyrics from LRCLIB and band logos from TheAudioDB.",
                         color = TextMuted,
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center,
@@ -495,7 +563,7 @@ private fun LyricsTabContent(
                     Text("Instrumental Track", color = AuroraTeal, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
                 lyrics.syncedLines.isNotEmpty() -> {
-                    val effectivePos = playbackInfo.positionSec + syncOffsetSec
+                    val effectivePos = displayInfo.positionSec + syncOffsetSec
                     val activeIndex = remember(lyrics.syncedLines, effectivePos) {
                         var idx = -1
                         for (i in lyrics.syncedLines.indices) {
@@ -1445,15 +1513,15 @@ private fun SettingToggleRow(
 }
 
 @Composable
-fun rememberInterpolatedPosition(status: RemoteNowPlaying): Double {
-    var displayPos by remember(status.title, status.position, status.playing, status.updatedAt) {
-        mutableStateOf(status.position)
+fun rememberInterpolatedPosition(status: RemoteNowPlaying, stepMs: Long = 1000L): Double {
+    var displayPos by remember(status.title, status.position, status.playing, status.receivedAtMs) {
+        mutableStateOf(status.currentPositionSec())
     }
-    LaunchedEffect(status.title, status.position, status.playing, status.updatedAt) {
-        displayPos = status.position
+    LaunchedEffect(status.title, status.position, status.playing, status.receivedAtMs, stepMs) {
+        displayPos = status.currentPositionSec()
         while (status.playing && status.duration > 0.0) {
-            delay(1000)
-            displayPos = (displayPos + 1.0).coerceAtMost(status.duration)
+            delay(stepMs)
+            displayPos = status.currentPositionSec()
         }
     }
     return displayPos

@@ -2,6 +2,7 @@ package com.horizon.ytmusic.connect
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.SystemClock
 import com.horizon.ytmusic.data.PrefsStore
 import com.horizon.ytmusic.data.StatsRepository
 import com.horizon.ytmusic.media.PlaybackController
@@ -47,7 +48,19 @@ data class RemoteNowPlaying(
     val position: Double = 0.0,
     val duration: Double = 0.0,
     val updatedAt: Double = 0.0,
-)
+    val receivedAtMs: Long = SystemClock.elapsedRealtime(),
+) {
+    /**
+     * Real-time playback position compensated for PC snapshot age (`updated_at`)
+     * plus monotonic elapsed time since the HTTP response arrived.
+     */
+    fun currentPositionSec(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Double {
+        if (!playing) return position.coerceAtLeast(0.0)
+        val elapsedSec = ((nowElapsedMs - receivedAtMs).coerceAtLeast(0L)) / 1000.0
+        val projected = position + elapsedSec
+        return if (duration > 0.0) projected.coerceIn(0.0, duration) else projected.coerceAtLeast(0.0)
+    }
+}
 
 /**
  * Horizon Connect (LAN Discovery, Remote Control & Stats Sync Protocol v1).
@@ -520,7 +533,7 @@ class HorizonConnectManager(
                     val pin = pairedPins[peer.deviceId] ?: continue
                     fetchPeerStatus(peer, pin)
                 }
-                delay(2000)
+                delay(1000)
             }
         }
     }
@@ -616,14 +629,31 @@ class HorizonConnectManager(
         if (code !in 200..299) throw IllegalStateException("HTTP $code")
         val root = JSONObject(body)
         val np = root.optJSONObject("nowPlaying") ?: JSONObject()
+        val rawPos = np.optDouble("position", 0.0).coerceAtLeast(0.0)
+        val dur = np.optDouble("duration", 0.0).coerceAtLeast(0.0)
+        val playing = np.optBoolean("playing", false)
+        val updatedAt = np.optDouble("updated_at", 0.0)
+        val nowWallSec = System.currentTimeMillis() / 1000.0
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+
+        // Compensate for age of PC's now-playing.json snapshot (when clocks are NTP-synced within 15s)
+        val ageSec = if (playing && updatedAt > 1_000_000_000.0) {
+            val diff = nowWallSec - updatedAt
+            if (diff in 0.0..15.0) diff else 0.0
+        } else {
+            0.0
+        }
+        val compensatedPos = if (dur > 0.0) (rawPos + ageSec).coerceIn(0.0, dur) else (rawPos + ageSec)
+
         RemoteNowPlaying(
             title = np.optString("title", ""),
             artist = np.optString("artist", ""),
             artUrl = np.optString("art_url", ""),
-            playing = np.optBoolean("playing", false),
-            position = np.optDouble("position", 0.0),
-            duration = np.optDouble("duration", 0.0),
-            updatedAt = np.optDouble("updated_at", 0.0),
+            playing = playing,
+            position = compensatedPos,
+            duration = dur,
+            updatedAt = updatedAt,
+            receivedAtMs = nowElapsedMs,
         )
     }
 
