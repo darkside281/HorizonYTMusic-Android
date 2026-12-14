@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Horizon YT Music</string>
+    <string name="notification_channel_name">Media Playback</string>
+    <string name="notification_channel_description">Background audio controls for Horizon YT Music</string>
+</resources>

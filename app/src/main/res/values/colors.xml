@@ -1,0 +1,8 @@
+<resources>
+    <color name="horizon_bg">#0F172A</color>
+    <color name="horizon_indigo">#1E1B4B</color>
+    <color name="horizon_teal">#042F2E</color>
+    <color name="horizon_accent_teal">#2DD4BF</color>
+    <color name="horizon_accent_sky">#38BDF8</color>
+    <color name="horizon_accent_violet">#A855F7</color>
+</resources>

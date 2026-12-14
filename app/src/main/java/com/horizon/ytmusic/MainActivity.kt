@@ -1,0 +1,675 @@
+package com.horizon.ytmusic
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.horizon.ytmusic.data.EqPreset
+import com.horizon.ytmusic.data.LyricsResult
+import com.horizon.ytmusic.data.ThemeCssGenerator
+import com.horizon.ytmusic.media.HorizonPlaybackService
+import com.horizon.ytmusic.ui.HorizonRemoteMiniBar
+import com.horizon.ytmusic.ui.HorizonStudioPill
+import com.horizon.ytmusic.ui.HorizonStudioSheet
+import com.horizon.ytmusic.ui.theme.HorizonSlate
+import com.horizon.ytmusic.ui.theme.HorizonTheme
+import com.horizon.ytmusic.webview.BackgroundWebView
+import com.horizon.ytmusic.webview.HorizonInjector
+import com.horizon.ytmusic.webview.HorizonJsBridge
+import kotlinx.coroutines.launch
+import java.net.URLEncoder
+import java.time.LocalDate
+
+class MainActivity : ComponentActivity() {
+
+    private var webView: BackgroundWebView? = null
+    private var isStudioOpen by mutableStateOf(false)
+    private var pendingStatsImportMode: String = "merge"
+    private var pendingHandoffTitle: String? = null
+    private var pendingHandoffResumeSec: Double = 0.0
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    private val exportStatsLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val payload = HorizonApp.instance.statsRepository.exportJson()
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(this, "Exported Private Wrapped stats (.json)", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Toast.makeText(this, "Export failed: ${t.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val importStatsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Unable to read file")
+                val repo = HorizonApp.instance.statsRepository
+                val result = if (pendingStatsImportMode == "merge") {
+                    repo.mergeFromJson(raw)
+                } else {
+                    repo.replaceFromJson(raw)
+                }
+                result.onSuccess {
+                    val msg = if (pendingStatsImportMode == "merge") {
+                        "Stats merged! Combined ${it.totalPlays} plays."
+                    } else {
+                        "Listening stats replaced!"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(this, "Import failed: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            } catch (t: Throwable) {
+                Toast.makeText(this, "Import failed: ${t.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
+
+        requestNotificationPermissionIfNeeded()
+
+        val app = HorizonApp.instance
+        if (app.prefsStore.settings.value.backgroundPlayback) {
+            HorizonPlaybackService.start(this)
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    isStudioOpen -> isStudioOpen = false
+                    webView?.canGoBack() == true -> webView?.goBack()
+                    app.playbackController.playbackInfo.value.isPlaying -> moveTaskToBack(true)
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
+
+        val initialUrl = intent?.dataString
+            ?.takeIf { it.startsWith("https://music.youtube.com") }
+            ?: "https://music.youtube.com"
+
+        setContent {
+            HorizonTheme {
+                val settings by app.prefsStore.settings.collectAsStateWithLifecycle()
+                val playbackInfo by app.playbackController.playbackInfo.collectAsStateWithLifecycle()
+                val albumRgb by app.playbackController.albumColorRgb.collectAsStateWithLifecycle()
+                val stats by app.statsRepository.stats.collectAsStateWithLifecycle()
+                val peerBuckets by app.statsRepository.peerBuckets.collectAsStateWithLifecycle()
+                val connectLocalIp by app.connectManager.localIp.collectAsStateWithLifecycle()
+                val connectPort by app.connectManager.serverPort.collectAsStateWithLifecycle()
+                val discoveredPeers by app.connectManager.peers.collectAsStateWithLifecycle()
+                val peerStatuses by app.connectManager.peerStatuses.collectAsStateWithLifecycle()
+                val uiScope = rememberCoroutineScope()
+
+                var lyricsState by remember { mutableStateOf(LyricsResult(trackKey = "")) }
+                var lyricsRefreshNonce by remember { mutableStateOf(0) }
+                var artistLogoUrl by remember { mutableStateOf<String?>(null) }
+                var remoteBarCollapsed by remember { mutableStateOf(false) }
+
+                // Pick the active paired PC (preferring one currently playing) for the main-view remote bar
+                val activeRemotePeerAndStatus = remember(discoveredPeers, peerStatuses, settings.pairedPins) {
+                    val paired = discoveredPeers.filter { settings.pairedPins.containsKey(it.deviceId) }
+                    val withTrack = paired.mapNotNull { p ->
+                        val st = peerStatuses[p.deviceId]
+                        if (st != null && st.title.isNotBlank()) p to st else null
+                    }
+                    withTrack.firstOrNull { it.second.playing } ?: withTrack.firstOrNull()
+                }
+
+                // Apply theme & progress bar CSS whenever settings or album art color change
+                LaunchedEffect(
+                    settings.themePreset,
+                    settings.progressBarPreset,
+                    settings.progressBarCustomHex,
+                    settings.autoDismissStillListening,
+                    settings.backgroundPlayback,
+                    albumRgb,
+                ) {
+                    webView?.let { wv ->
+                        wv.keepAliveInBackground = settings.backgroundPlayback
+                        applyThemeAndBridge(wv, settings, albumRgb)
+                    }
+                }
+
+                // Apply native Android Equalizer settings
+                LaunchedEffect(settings.eqEnabled, settings.eqBandGainsDb, playbackInfo.isPlaying) {
+                    app.equalizer.apply(settings.eqEnabled, settings.eqBandGainsDb)
+                }
+
+                // Fetch synced lyrics & band logo when track changes
+                LaunchedEffect(playbackInfo.trackKey, lyricsRefreshNonce) {
+                    val key = playbackInfo.trackKey
+                    if (key.isBlank()) {
+                        lyricsState = LyricsResult(trackKey = "")
+                        artistLogoUrl = null
+                    } else {
+                        lyricsState = LyricsResult(trackKey = key, loading = true)
+                        lyricsState = app.lyricsRepository.fetchLyrics(playbackInfo)
+                        artistLogoUrl = app.artistLogoRepository.fetchArtistLogo(playbackInfo.cleanArtist)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(HorizonSlate)
+                        .systemBarsPadding()
+                        .imePadding(),
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            createConfiguredWebView(ctx, initialUrl).also { wv ->
+                                webView = wv
+                                app.playbackController.attachWebView(wv)
+                            }
+                        },
+                    )
+
+                    // Floating Horizon Studio Pill (shifts smoothly above the remote bar when visible)
+                    val studioBottomPadding = when {
+                        activeRemotePeerAndStatus == null -> 78.dp
+                        remoteBarCollapsed -> 124.dp
+                        else -> 214.dp
+                    }
+                    HorizonStudioPill(
+                        isPlaying = playbackInfo.isPlaying || (activeRemotePeerAndStatus?.second?.playing == true),
+                        onClick = { isStudioOpen = true },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = studioBottomPadding),
+                    )
+
+                    // Floating Horizon Connect Remote Bar on the Main View
+                    if (activeRemotePeerAndStatus != null) {
+                        val (remotePeer, remoteStatus) = activeRemotePeerAndStatus
+                        HorizonRemoteMiniBar(
+                            peer = remotePeer,
+                            status = remoteStatus,
+                            phoneIsPlaying = playbackInfo.isPlaying,
+                            collapsed = remoteBarCollapsed,
+                            onToggleCollapse = { remoteBarCollapsed = !remoteBarCollapsed },
+                            onOpenConnect = { isStudioOpen = true },
+                            onHandoffToPhone = {
+                                uiScope.launch {
+                                    handoffFromPeerToPhone(remotePeer, remoteStatus)
+                                }
+                            },
+                            onHandoffToPc = {
+                                uiScope.launch {
+                                    handoffFromPhoneToPeer(remotePeer, remoteStatus)
+                                }
+                            },
+                            onControl = { action, pos ->
+                                uiScope.launch {
+                                    app.connectManager.sendRemoteControl(remotePeer, action, pos)
+                                        .onFailure { err ->
+                                            Toast.makeText(this@MainActivity, err.message ?: "Control failed", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 10.dp, vertical = 68.dp),
+                        )
+                    }
+
+                    if (isStudioOpen) {
+                        HorizonStudioSheet(
+                            playbackInfo = playbackInfo,
+                            settings = settings,
+                            lyrics = lyricsState,
+                            artistLogoUrl = artistLogoUrl,
+                            stats = stats,
+                            syncedPeerCount = peerBuckets.size,
+                            eqAvailable = app.equalizer.isAvailable || app.equalizer.initIfNeeded(),
+                            eqBandLabels = app.equalizer.getBandLabels(),
+                            connectLocalIp = connectLocalIp,
+                            connectPort = connectPort,
+                            discoveredPeers = discoveredPeers,
+                            peerStatuses = peerStatuses,
+                            onDismiss = { isStudioOpen = false },
+                            onSeekTo = { sec -> app.playbackController.seekTo(sec) },
+                            onRefreshLyrics = { lyricsRefreshNonce += 1 },
+                            onSelectTheme = { preset ->
+                                app.prefsStore.update { it.copy(themePreset = preset) }
+                            },
+                            onSelectProgressBar = { prog ->
+                                app.prefsStore.update { it.copy(progressBarPreset = prog) }
+                            },
+                            onCustomProgressHex = { hex ->
+                                val clean = ThemeCssGenerator.sanitizeHex(hex)
+                                app.prefsStore.update { it.copy(progressBarCustomHex = clean) }
+                            },
+                            onSelectLogoMode = { mode ->
+                                app.prefsStore.update { it.copy(artistLogoMode = mode) }
+                            },
+                            onToggleBackgroundPlayback = { enabled ->
+                                app.prefsStore.update { it.copy(backgroundPlayback = enabled) }
+                                if (enabled) {
+                                    HorizonPlaybackService.start(this@MainActivity)
+                                } else {
+                                    HorizonPlaybackService.stop(this@MainActivity)
+                                }
+                            },
+                            onToggleAutoDismiss = { enabled ->
+                                app.prefsStore.update { it.copy(autoDismissStillListening = enabled) }
+                            },
+                            onToggleEq = { enabled ->
+                                app.prefsStore.update { it.copy(eqEnabled = enabled) }
+                            },
+                            onSelectEqPreset = { preset ->
+                                app.prefsStore.update {
+                                    it.copy(
+                                        eqEnabled = true,
+                                        eqPreset = preset,
+                                        eqBandGainsDb = if (preset == EqPreset.CUSTOM) it.eqBandGainsDb else preset.gainsDb,
+                                    )
+                                }
+                            },
+                            onChangeEqBand = { idx, gainDb ->
+                                app.prefsStore.update { cur ->
+                                    val nextBands = cur.eqBandGainsDb.toMutableList()
+                                    if (idx in nextBands.indices) nextBands[idx] = gainDb
+                                    cur.copy(eqPreset = EqPreset.CUSTOM, eqBandGainsDb = nextBands)
+                                }
+                            },
+                            onExportStats = {
+                                val fileName = "horizon-yt-music-stats-${LocalDate.now()}.json"
+                                exportStatsLauncher.launch(fileName)
+                            },
+                            onMergeStats = {
+                                pendingStatsImportMode = "merge"
+                                importStatsLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            onReplaceStats = {
+                                pendingStatsImportMode = "replace"
+                                importStatsLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            onResetStats = {
+                                app.statsRepository.resetStats()
+                                Toast.makeText(this@MainActivity, "Listening stats cleared", Toast.LENGTH_SHORT).show()
+                            },
+                            onToggleConnect = { enabled ->
+                                app.prefsStore.update { it.copy(connectEnabled = enabled) }
+                                if (enabled) app.connectManager.start() else app.connectManager.stop()
+                            },
+                            onRegeneratePin = {
+                                val nextPin = app.prefsStore.regeneratePin()
+                                Toast.makeText(this@MainActivity, "New Horizon Connect PIN: $nextPin", Toast.LENGTH_SHORT).show()
+                            },
+                            onPairPeer = { peer, pin ->
+                                uiScope.launch {
+                                    app.connectManager.pairPeer(peer, pin)
+                                        .onSuccess {
+                                            Toast.makeText(this@MainActivity, "Paired with ${peer.deviceName}!", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(this@MainActivity, err.message ?: "Pairing failed", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            },
+                            onUnpairPeer = { deviceId ->
+                                app.connectManager.unpairPeer(deviceId)
+                                Toast.makeText(this@MainActivity, "Device unpaired", Toast.LENGTH_SHORT).show()
+                            },
+                            onRemoteControl = { peer, action, pos ->
+                                uiScope.launch {
+                                    app.connectManager.sendRemoteControl(peer, action, pos)
+                                        .onFailure { err ->
+                                            Toast.makeText(this@MainActivity, err.message ?: "Control failed", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            },
+                            onHandoffToPhone = { peer, status ->
+                                isStudioOpen = false
+                                uiScope.launch {
+                                    handoffFromPeerToPhone(peer, status)
+                                }
+                            },
+                            onHandoffToPc = { peer, status ->
+                                isStudioOpen = false
+                                uiScope.launch {
+                                    handoffFromPhoneToPeer(peer, status)
+                                }
+                            },
+                            onSyncPeerStats = { peer ->
+                                uiScope.launch {
+                                    app.connectManager.syncStatsWithPeer(peer)
+                                        .onSuccess { msg ->
+                                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(this@MainActivity, err.message ?: "Sync failed", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(context: android.content.Context, initialUrl: String): BackgroundWebView {
+        val app = HorizonApp.instance
+        return BackgroundWebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(AndroidColor.parseColor("#0F172A"))
+            isFocusable = true
+            isFocusableInTouchMode = true
+            keepAliveInBackground = app.prefsStore.settings.value.backgroundPlayback
+
+            setOnTouchListener { v, event ->
+                if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_UP) {
+                    if (!v.hasFocus()) {
+                        v.requestFocus(View.FOCUS_DOWN)
+                    }
+                }
+                false
+            }
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                userAgentString = HorizonInjector.MOBILE_CHROME_USER_AGENT
+                cacheMode = WebSettings.LOAD_DEFAULT
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                allowContentAccess = true
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+            }
+
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(this, true)
+
+            addJavascriptInterface(
+                HorizonJsBridge(
+                    onPlaybackUpdate = { info ->
+                        app.playbackController.updatePlaybackInfo(info)
+                    },
+                    onListeningTick = { info ->
+                        app.statsRepository.recordListeningTick(info)
+                    },
+                ),
+                "HorizonBridge",
+            )
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    val req = request ?: return
+                    val originHost = req.origin?.host?.lowercase().orEmpty()
+                    val isTrustedMusicOrigin = originHost.endsWith("youtube.com") ||
+                        originHost.endsWith("google.com")
+                    val protectedMedia = req.resources.filter {
+                        it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                    }.toTypedArray()
+                    if (isTrustedMusicOrigin && protectedMedia.isNotEmpty()) {
+                        req.grant(protectedMedia)
+                    } else {
+                        req.deny()
+                    }
+                }
+            }
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    val host = uri.host?.lowercase().orEmpty()
+                    val isAllowedInApp = host.endsWith("youtube.com") ||
+                        host.endsWith("google.com") ||
+                        host.endsWith("googleusercontent.com") ||
+                        host.endsWith("gstatic.com") ||
+                        host.endsWith("youtu.be")
+                    if (isAllowedInApp) {
+                        return false
+                    }
+                    // Open unrelated external links in default browser
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_: Throwable) {
+                    }
+                    return true
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    CookieManager.getInstance().flush()
+                    if (view != null && url?.contains("music.youtube.com") == true) {
+                        applyThemeAndBridge(
+                            view,
+                            app.prefsStore.settings.value,
+                            app.playbackController.albumColorRgb.value,
+                        )
+                        val handoffTitle = pendingHandoffTitle
+                        if (handoffTitle != null && url.contains("/search")) {
+                            val resumeAt = pendingHandoffResumeSec
+                            pendingHandoffTitle = null
+                            pendingHandoffResumeSec = 0.0
+                            HorizonInjector.triggerHandoffAutoPlay(view, handoffTitle, resumeAt)
+                        }
+                    }
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    if (view != null && url?.contains("music.youtube.com") == true) {
+                        applyThemeAndBridge(
+                            view,
+                            app.prefsStore.settings.value,
+                            app.playbackController.albumColorRgb.value,
+                        )
+                    }
+                }
+            }
+
+            loadUrl(initialUrl)
+        }
+    }
+
+    private suspend fun handoffFromPeerToPhone(
+        peer: com.horizon.ytmusic.connect.DiscoveredPeer,
+        status: com.horizon.ytmusic.connect.RemoteNowPlaying,
+    ) {
+        if (status.title.isBlank()) return
+        val app = HorizonApp.instance
+
+        // 1. Pause the remote PC if it's currently playing
+        if (status.playing) {
+            app.connectManager.sendRemoteControl(peer, "PlayPause", null)
+        }
+
+        // 2. Navigate this phone's WebView to the track and resume at the exact timestamp
+        val query = "${status.title} ${status.artist}".trim()
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        pendingHandoffTitle = status.title
+        pendingHandoffResumeSec = status.position
+
+        val mins = (status.position.toInt().coerceAtLeast(0)) / 60
+        val secs = (status.position.toInt().coerceAtLeast(0)) % 60
+        Toast.makeText(
+            this,
+            "Continuing \"${status.title}\" here at %d:%02d".format(mins, secs),
+            Toast.LENGTH_SHORT,
+        ).show()
+
+        webView?.post {
+            webView?.loadUrl("https://music.youtube.com/search?q=$encoded")
+        }
+    }
+
+    private suspend fun handoffFromPhoneToPeer(
+        peer: com.horizon.ytmusic.connect.DiscoveredPeer,
+        remoteStatus: com.horizon.ytmusic.connect.RemoteNowPlaying,
+    ) {
+        val app = HorizonApp.instance
+        val phoneInfo = app.playbackController.playbackInfo.value
+
+        // 1. Pause playback on this phone
+        if (phoneInfo.isPlaying) {
+            app.playbackController.pause()
+        }
+
+        // 2. If phone has a valid playback position, sync the PC's timestamp before resuming
+        val syncPos = if (phoneInfo.positionSec > 1.0) phoneInfo.positionSec else remoteStatus.position
+        if (syncPos > 1.0) {
+            app.connectManager.sendRemoteControl(peer, "Seek", syncPos)
+        }
+
+        // 3. Resume playback on the PC if it's currently paused
+        if (!remoteStatus.playing) {
+            app.connectManager.sendRemoteControl(peer, "PlayPause", null)
+        }
+
+        val mins = (syncPos.toInt().coerceAtLeast(0)) / 60
+        val secs = (syncPos.toInt().coerceAtLeast(0)) % 60
+        Toast.makeText(
+            this,
+            "Continuing on ${peer.deviceName} at %d:%02d".format(mins, secs),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun applyThemeAndBridge(
+        wv: WebView,
+        settings: com.horizon.ytmusic.data.HorizonSettings,
+        albumRgb: Triple<Int, Int, Int>,
+    ) {
+        HorizonInjector.injectBridgeScript(wv, settings.autoDismissStillListening)
+        val themeCss = ThemeCssGenerator.buildThemeCss(settings.themePreset, albumRgb)
+        val progSpec = ThemeCssGenerator.resolveProgressBarColors(
+            progressPreset = settings.progressBarPreset,
+            customHex = settings.progressBarCustomHex,
+            themePreset = settings.themePreset,
+            albumRgb = albumRgb,
+        )
+        val progCss = ThemeCssGenerator.buildProgressBarCss(
+            progressPreset = settings.progressBarPreset,
+            customHex = settings.progressBarCustomHex,
+            themePreset = settings.themePreset,
+            albumRgb = albumRgb,
+        )
+        HorizonInjector.injectCss(wv, "horizon-theme-css", themeCss)
+        HorizonInjector.injectCss(wv, "horizon-progress-css", progCss)
+        HorizonInjector.applyProgressBarJs(wv, progSpec.bg, progSpec.knob, progSpec.stops)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val url = intent.dataString
+        if (url != null && url.startsWith("https://music.youtube.com")) {
+            webView?.loadUrl(url)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        CookieManager.getInstance().flush()
+        // Intentionally do NOT call webView.onPause() when background playback is enabled
+        if (!HorizonApp.instance.prefsStore.settings.value.backgroundPlayback) {
+            webView?.onPause()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView?.onResume()
+    }
+
+    override fun onDestroy() {
+        CookieManager.getInstance().flush()
+        if (isFinishing) {
+            HorizonApp.instance.playbackController.attachWebView(null)
+            HorizonApp.instance.equalizer.release()
+            HorizonPlaybackService.stop(this)
+            webView?.destroy()
+            webView = null
+        }
+        super.onDestroy()
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+}
