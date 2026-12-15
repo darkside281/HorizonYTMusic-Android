@@ -1,6 +1,7 @@
 package com.horizon.ytmusic.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,6 +85,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.horizon.ytmusic.BuildConfig
+import com.horizon.ytmusic.R
 import com.horizon.ytmusic.connect.DiscoveredPeer
 import com.horizon.ytmusic.connect.RemoteNowPlaying
 import com.horizon.ytmusic.data.ArtistLogoMode
@@ -851,27 +854,14 @@ private fun AboutTabContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.horizon_logo),
+                    contentDescription = "Horizon YT Music Logo",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.linearGradient(listOf(HorizonIndigo, HorizonSlate, HorizonTealDeep))
-                        )
-                        .border(
-                            1.dp,
-                            Brush.horizontalGradient(listOf(AuroraTeal, AuroraSky, AuroraViolet)),
-                            RoundedCornerShape(14.dp),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = AuroraTeal,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(14.dp)),
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Horizon YT Music",
