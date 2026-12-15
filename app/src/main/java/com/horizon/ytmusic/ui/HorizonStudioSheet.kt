@@ -254,21 +254,21 @@ fun HorizonStudioSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Scrollable Tab bar
+            // 6-tab bar (icon above label so all 6 tabs fit cleanly on every phone width)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0x55000000))
                     .border(1.dp, HorizonBorder, RoundedCornerShape(14.dp))
-                    .horizontalScroll(rememberScrollState())
                     .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 StudioTab.entries.forEachIndexed { index, tab ->
                     val active = selectedTab == index
-                    Row(
+                    Column(
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 if (active) {
@@ -278,20 +278,19 @@ fun HorizonStudioSheet(
                                 }
                             )
                             .clickable { selectedTab = index }
-                            .padding(horizontal = 11.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
                             tint = if (active) HorizonNight else TextMuted,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = tab.label,
-                            fontSize = 11.5.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (active) HorizonNight else TextMuted,
                             maxLines = 1,
