@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -21,12 +23,25 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
-                storeFile = file(keystorePath)
+            val localProps = Properties().apply {
+                val lp = rootProject.file("local.properties")
+                if (lp.exists()) lp.inputStream().use { load(it) }
+            }
+            val envPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            val localKeystore = rootProject.file("horizon-release.jks")
+            if (!envPath.isNullOrBlank()) {
+                storeFile = file(envPath)
                 storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
                 keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
                 keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: ""
+            } else if (localKeystore.exists()) {
+                storeFile = localKeystore
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                    ?: localProps.getProperty("horizon.keystore.password", "")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                    ?: localProps.getProperty("horizon.key.alias", "horizon")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                    ?: localProps.getProperty("horizon.key.password", "")
             }
         }
     }
@@ -39,9 +54,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Use release keystore when configured in CI, otherwise fall back to debug signing
-            // so GitHub Release APKs remain directly installable on Android devices.
-            val hasReleaseKeystore = !System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()
+            val hasReleaseKeystore = !System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank() ||
+                rootProject.file("horizon-release.jks").exists()
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
