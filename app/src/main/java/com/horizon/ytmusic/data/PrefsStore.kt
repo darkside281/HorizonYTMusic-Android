@@ -16,6 +16,7 @@ data class HorizonSettings(
     val artistLogoMode: ArtistLogoMode = ArtistLogoMode.LOGO,
     val backgroundPlayback: Boolean = true,
     val autoDismissStillListening: Boolean = true,
+    val mobileAppLayout: Boolean = false,
     val eqEnabled: Boolean = false,
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqBandGainsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
@@ -62,6 +63,7 @@ class PrefsStore(context: Context) {
             artistLogoMode = ArtistLogoMode.fromId(prefs.getString("artist_logo_mode", ArtistLogoMode.LOGO.id)),
             backgroundPlayback = prefs.getBoolean("background_playback", true),
             autoDismissStillListening = prefs.getBoolean("auto_dismiss_still_listening", true),
+            mobileAppLayout = prefs.getBoolean("mobile_app_layout", false),
             eqEnabled = prefs.getBoolean("eq_enabled", false),
             eqPreset = EqPreset.fromId(prefs.getString("eq_preset", EqPreset.FLAT.id)),
             eqBandGainsDb = bands,
@@ -109,6 +111,7 @@ class PrefsStore(context: Context) {
             .putString("artist_logo_mode", next.artistLogoMode.id)
             .putBoolean("background_playback", next.backgroundPlayback)
             .putBoolean("auto_dismiss_still_listening", next.autoDismissStillListening)
+            .putBoolean("mobile_app_layout", next.mobileAppLayout)
             .putBoolean("eq_enabled", next.eqEnabled)
             .putString("eq_preset", next.eqPreset.id)
             .putString("eq_bands", next.eqBandGainsDb.joinToString(","))

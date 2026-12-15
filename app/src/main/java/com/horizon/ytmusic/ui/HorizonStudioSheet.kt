@@ -34,8 +34,10 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Merge
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Smartphone
@@ -98,6 +101,7 @@ import com.horizon.ytmusic.data.LyricsResult
 import com.horizon.ytmusic.data.PlaybackInfo
 import com.horizon.ytmusic.data.ProgressBarPreset
 import com.horizon.ytmusic.data.ThemePreset
+import com.horizon.ytmusic.data.UpdateState
 import com.horizon.ytmusic.ui.theme.AuroraSky
 import com.horizon.ytmusic.ui.theme.AuroraTeal
 import com.horizon.ytmusic.ui.theme.AuroraViolet
@@ -137,7 +141,10 @@ fun HorizonStudioSheet(
     connectPort: Int,
     discoveredPeers: List<DiscoveredPeer>,
     peerStatuses: Map<String, RemoteNowPlaying>,
+    updateState: UpdateState,
     onDismiss: () -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: () -> Unit,
     onSelectLyricsSource: (Boolean) -> Unit,
     onSeekTo: (Double) -> Unit,
     onRefreshLyrics: () -> Unit,
@@ -147,6 +154,7 @@ fun HorizonStudioSheet(
     onSelectLogoMode: (ArtistLogoMode) -> Unit,
     onToggleBackgroundPlayback: (Boolean) -> Unit,
     onToggleAutoDismiss: (Boolean) -> Unit,
+    onToggleMobileAppLayout: (Boolean) -> Unit,
     onToggleEq: (Boolean) -> Unit,
     onSelectEqPreset: (EqPreset) -> Unit,
     onChangeEqBand: (Int, Float) -> Unit,
@@ -212,8 +220,31 @@ fun HorizonStudioSheet(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (updateState.hasUpdate && updateState.downloadUrl.isNotBlank()) {
+                        Surface(
+                            onClick = onDownloadAndInstallUpdate,
+                            shape = RoundedCornerShape(999.dp),
+                            color = AuroraTeal.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, AuroraTeal),
+                        ) {
+                            Text(
+                                text = if (updateState.downloading) {
+                                    "${(updateState.downloadProgress * 100).toInt()}%"
+                                } else {
+                                    "Update v${updateState.latestVersion}"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AuroraTeal,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextPrimary)
+                    }
                 }
             }
 
@@ -300,11 +331,15 @@ fun HorizonStudioSheet(
                     )
                     StudioTab.THEMES -> ThemesTabContent(
                         settings = settings,
+                        updateState = updateState,
                         onSelectTheme = onSelectTheme,
                         onSelectProgressBar = onSelectProgressBar,
                         onCustomProgressHex = onCustomProgressHex,
                         onToggleBackgroundPlayback = onToggleBackgroundPlayback,
                         onToggleAutoDismiss = onToggleAutoDismiss,
+                        onToggleMobileAppLayout = onToggleMobileAppLayout,
+                        onCheckForUpdate = onCheckForUpdate,
+                        onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
                     )
                     StudioTab.AUDIO -> EqualizerTabContent(
                         settings = settings,
@@ -635,11 +670,15 @@ private fun LyricsTabContent(
 @Composable
 private fun ThemesTabContent(
     settings: HorizonSettings,
+    updateState: UpdateState,
     onSelectTheme: (ThemePreset) -> Unit,
     onSelectProgressBar: (ProgressBarPreset) -> Unit,
     onCustomProgressHex: (String) -> Unit,
     onToggleBackgroundPlayback: (Boolean) -> Unit,
     onToggleAutoDismiss: (Boolean) -> Unit,
+    onToggleMobileAppLayout: (Boolean) -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: () -> Unit,
 ) {
     var hexInput by remember(settings.progressBarCustomHex) { mutableStateOf(settings.progressBarCustomHex) }
 
@@ -755,8 +794,14 @@ private fun ThemesTabContent(
         }
 
         Spacer(Modifier.height(4.dp))
-        SectionLabel("PLAYBACK")
+        SectionLabel("LAYOUT & PLAYBACK")
 
+        SettingToggleRow(
+            title = "Mobile App Layout (Speed Dial)",
+            subtitle = "3×3 home tile grid, compact ✦ Studio header icon, and native Home / Search / Library bottom bar",
+            checked = settings.mobileAppLayout,
+            onCheckedChange = onToggleMobileAppLayout,
+        )
         SettingToggleRow(
             title = "Background Audio Playback",
             subtitle = "Keep audio running with lock-screen & Bluetooth controls when screen is off",
@@ -769,6 +814,86 @@ private fun ThemesTabContent(
             checked = settings.autoDismissStillListening,
             onCheckedChange = onToggleAutoDismiss,
         )
+
+        Spacer(Modifier.height(4.dp))
+        SectionLabel("GITHUB SELF-UPDATER")
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = HorizonCard,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (updateState.hasUpdate) AuroraTeal else HorizonBorder,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Horizon YT Music v${updateState.currentVersion}",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = updateState.statusMessage.ifBlank { "Check GitHub Releases for newer APKs" },
+                            fontSize = 11.5.sp,
+                            color = if (updateState.hasUpdate) AuroraTeal else TextMuted,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdate,
+                        enabled = !updateState.checking && !updateState.downloading,
+                        border = BorderStroke(1.dp, HorizonBorder),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = if (updateState.checking) "Checking..." else "Check",
+                            fontSize = 11.5.sp,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+
+                if (updateState.downloading) {
+                    LinearProgressIndicator(
+                        progress = { updateState.downloadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        color = AuroraTeal,
+                        trackColor = Color(0x33FFFFFF),
+                    )
+                }
+
+                if (updateState.hasUpdate && updateState.downloadUrl.isNotBlank()) {
+                    Button(
+                        onClick = onDownloadAndInstallUpdate,
+                        enabled = !updateState.downloading,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AuroraTeal, contentColor = HorizonNight),
+                    ) {
+                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (updateState.downloading) {
+                                "Downloading v${updateState.latestVersion}... ${(updateState.downloadProgress * 100).toInt()}%"
+                            } else {
+                                "Download & Install v${updateState.latestVersion}"
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -1830,6 +1955,87 @@ fun HorizonRemoteMiniBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun HorizonBottomNavBar(
+    currentUrl: String,
+    onNavigateHome: () -> Unit,
+    onNavigateSearch: () -> Unit,
+    onNavigateLibrary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeTab = when {
+        currentUrl.contains("/library") -> "library"
+        currentUrl.contains("/search") -> "search"
+        else -> "home"
+    }
+
+    Surface(
+        color = Color(0xFF0A0D14),
+        border = BorderStroke(0.5.dp, Color(0x1FFFFFFF)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomNavItem(
+                icon = Icons.Rounded.Home,
+                label = "Home",
+                selected = activeTab == "home",
+                onClick = onNavigateHome,
+                modifier = Modifier.weight(1f),
+            )
+            BottomNavItem(
+                icon = Icons.Rounded.Search,
+                label = "Search",
+                selected = activeTab == "search",
+                onClick = onNavigateSearch,
+                modifier = Modifier.weight(1f),
+            )
+            BottomNavItem(
+                icon = Icons.Rounded.LibraryMusic,
+                label = "Library",
+                selected = activeTab == "library",
+                onClick = onNavigateLibrary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomNavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) TextPrimary else TextMuted,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = label,
+            fontSize = 10.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) TextPrimary else TextMuted,
+        )
     }
 }
 

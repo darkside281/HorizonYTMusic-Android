@@ -9,11 +9,17 @@ object HorizonInjector {
     const val MOBILE_CHROME_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    fun injectBridgeScript(webView: WebView, autoDismissStillListening: Boolean) {
+    fun injectBridgeScript(
+        webView: WebView,
+        autoDismissStillListening: Boolean,
+        mobileAppLayout: Boolean = false,
+    ) {
         val js = """
             (function() {
+              window.__horizonMobileLayout = ${if (mobileAppLayout) "true" else "false"};
               if (window.__horizonBridgeInstalled) {
                 window.__horizonAutoDismiss = ${if (autoDismissStillListening) "true" else "false"};
+                if (window.__horizonRefreshStudioBtn) window.__horizonRefreshStudioBtn();
                 return;
               }
               window.__horizonBridgeInstalled = true;
@@ -408,6 +414,28 @@ object HorizonInjector {
                 } catch (e) {}
               }
 
+              function styleNavStudioButton(btn) {
+                if (!btn) return;
+                btn.style.cssText =
+                  'position:static !important;display:inline-flex;align-items:center;gap:6px;' +
+                  'height:32px;padding:0 11px;margin-right:10px;border-radius:999px;flex-shrink:0;' +
+                  'cursor:pointer;opacity:0.95;box-shadow:none;' +
+                  'background:rgba(255,255,255,0.08);border:1px solid rgba(94,234,212,0.35);' +
+                  'color:#F1F5F9;font-size:12px;font-weight:600;' +
+                  'font-family:Roboto,system-ui,-apple-system,sans-serif;' +
+                  '-webkit-tap-highlight-color:transparent;';
+                const dot = btn.querySelector('[data-role="dot"]');
+                const sparkle = btn.querySelector('[data-role="sparkle"]');
+                const label = btn.querySelector('[data-role="label"]');
+                if (dot) dot.style.display = 'inline-block';
+                if (sparkle) sparkle.style.display = 'none';
+                if (label) label.style.display = 'inline';
+              }
+
+              window.__horizonRefreshStudioBtn = function() {
+                styleNavStudioButton(document.getElementById('horizon-nav-studio-btn'));
+              };
+
               function mountNavStudioButton() {
                 try {
                   const target =
@@ -422,25 +450,25 @@ object HorizonInjector {
                     btn.id = 'horizon-nav-studio-btn';
                     btn.type = 'button';
                     btn.setAttribute('aria-label', 'Open Horizon Studio');
-                    btn.style.cssText =
-                      'position:static !important;display:inline-flex;align-items:center;gap:6px;' +
-                      'height:32px;padding:0 11px;margin-right:10px;border-radius:999px;flex-shrink:0;' +
-                      'cursor:pointer;opacity:0.95;box-shadow:none;' +
-                      'background:rgba(255,255,255,0.08);border:1px solid rgba(94,234,212,0.35);' +
-                      'color:#F1F5F9;font-size:12px;font-weight:600;' +
-                      'font-family:Roboto,system-ui,-apple-system,sans-serif;' +
-                      '-webkit-tap-highlight-color:transparent;';
 
                     const dot = document.createElement('span');
+                    dot.dataset.role = 'dot';
                     dot.style.cssText =
                       'width:8px;height:8px;border-radius:50%;flex-shrink:0;' +
                       'background:linear-gradient(135deg,#2DD4BF,#38BDF8,#A855F7);' +
                       'box-shadow:0 0 8px #38BDF8;';
 
+                    const sparkle = document.createElement('span');
+                    sparkle.dataset.role = 'sparkle';
+                    sparkle.textContent = '\u2726';
+                    sparkle.style.cssText = 'font-size:21px;line-height:1;color:#FFFFFF;';
+
                     const label = document.createElement('span');
+                    label.dataset.role = 'label';
                     label.textContent = 'Studio';
 
                     btn.appendChild(dot);
+                    btn.appendChild(sparkle);
                     btn.appendChild(label);
 
                     btn.addEventListener('click', function(e) {
@@ -452,8 +480,18 @@ object HorizonInjector {
                     });
                   }
 
+                  styleNavStudioButton(btn);
                   if (btn.parentElement !== target) {
                     target.insertBefore(btn, target.firstChild);
+                  }
+                } catch (e) {}
+              }
+
+              function updatePageBodyClass() {
+                try {
+                  const isHome = location.pathname === '/' || location.pathname === '';
+                  if (document.body) {
+                    document.body.classList.toggle('horizon-home-page', isHome);
                   }
                 } catch (e) {}
               }
@@ -464,9 +502,11 @@ object HorizonInjector {
                 checkStillListening();
                 hideOpenAppButtons();
                 mountNavStudioButton();
+                updatePageBodyClass();
               }, 1000);
               hideOpenAppButtons();
               mountNavStudioButton();
+              updatePageBodyClass();
 
               // Also hook media events for instant play/pause feedback
               document.addEventListener('play', emitState, true);
@@ -511,6 +551,39 @@ object HorizonInjector {
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)
+    }
+
+    fun openSearch(webView: WebView?) {
+        val wv = webView ?: return
+        val js = """
+            (function() {
+              const box = document.querySelector('ytmusic-search-box');
+              if (box) {
+                box.setAttribute('opened', '');
+                try { box.opened = true; } catch (e) {}
+                const trigger = box.querySelector('#placeholder, .search-icon, tp-yt-paper-icon-button, button');
+                if (trigger) trigger.click();
+                setTimeout(function() {
+                  const input = box.querySelector('input#input, input[type="text"], input');
+                  if (input) {
+                    input.focus();
+                    input.click();
+                  }
+                }, 120);
+                return;
+              }
+              const navSearch = document.querySelector('ytmusic-nav-bar [aria-label*="Search" i]');
+              if (navSearch) {
+                navSearch.click();
+                return;
+              }
+              window.location.href = 'https://music.youtube.com/search';
+            })();
+        """.trimIndent()
+        wv.post {
+            wv.requestFocus()
+            wv.evaluateJavascript(js, null)
+        }
     }
 
     fun sendMediaControl(webView: WebView?, action: String, value: Double? = null) {

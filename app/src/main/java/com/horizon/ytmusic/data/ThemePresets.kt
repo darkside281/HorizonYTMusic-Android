@@ -305,6 +305,162 @@ object ThemeCssGenerator {
         """.trimIndent()
     }
 
+    fun buildMobileAppLayoutCss(enabled: Boolean): String {
+        if (!enabled) {
+            // In default view, hide mood filter chips (Podcasts, Relax, Sleep, etc.) so they are exclusive to Mobile App Layout
+            return """
+                ytmusic-chip-cloud-renderer,
+                #header ytmusic-chip-cloud-renderer {
+                  display: none !important;
+                }
+            """.trimIndent()
+        }
+        return """
+            /* Native Mobile App Layout: Clean Header (Music left, ✦ + Avatar flush right) */
+            ytmusic-nav-bar #guide-button,
+            ytmusic-nav-bar yt-icon-button.guide-icon {
+              display: none !important;
+            }
+            ytmusic-nav-bar {
+              display: flex !important;
+              align-items: center !important;
+              justify-content: space-between !important;
+              padding: 0 12px !important;
+              height: 54px !important;
+            }
+            ytmusic-nav-bar .center-content {
+              flex: 1 1 auto !important;
+            }
+            ytmusic-nav-bar .right-content {
+              margin-left: auto !important;
+              display: flex !important;
+              align-items: center !important;
+              justify-content: flex-end !important;
+            }
+            /* Hide the idle top search trigger when closed (Search lives on the Bottom Nav Bar),
+               but let it expand full-width when opened! */
+            ytmusic-nav-bar ytmusic-search-box:not([opened]) {
+              opacity: 0 !important;
+              pointer-events: none !important;
+              width: 0 !important;
+              overflow: hidden !important;
+            }
+            ytmusic-nav-bar ytmusic-search-box[opened] {
+              opacity: 1 !important;
+              pointer-events: auto !important;
+              width: 100% !important;
+            }
+            /* Fixed/sticky compact mood filter chips (Podcasts, Relax, Sleep, Sad...) */
+            ytmusic-chip-cloud-renderer {
+              position: sticky !important;
+              top: 0px !important;
+              z-index: 30 !important;
+              padding: 6px 12px 8px !important;
+              margin: 0 !important;
+              background: rgba(9, 13, 28, 0.86) !important;
+              backdrop-filter: blur(16px) !important;
+              -webkit-backdrop-filter: blur(16px) !important;
+            }
+            ytmusic-chip-cloud-chip-renderer {
+              margin-right: 8px !important;
+            }
+            ytmusic-chip-cloud-chip-renderer a {
+              border-radius: 8px !important;
+              height: 32px !important;
+              line-height: 32px !important;
+              padding: 0 12px !important;
+              min-width: 0 !important;
+              font-size: 13px !important;
+              font-weight: 500 !important;
+            }
+            /* Speed Dial 3x3 square tile grid for the first Home shelf */
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type {
+              margin-top: 4px !important;
+              margin-bottom: 12px !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-carousel-shelf-basic-header-renderer {
+              display: none !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-carousel,
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type #items-container {
+              overflow: visible !important;
+              height: auto !important;
+              max-height: none !important;
+              width: 100% !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type #items.ytmusic-carousel,
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type #items {
+              display: grid !important;
+              grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+              grid-auto-flow: row !important;
+              grid-template-rows: auto !important;
+              white-space: normal !important;
+              width: 100% !important;
+              box-sizing: border-box !important;
+              gap: 8px !important;
+              transform: none !important;
+              padding: 4px 12px 8px !important;
+              overflow: visible !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer {
+              width: 100% !important;
+              min-width: 0 !important;
+              max-width: 100% !important;
+              position: relative !important;
+              border-radius: 12px !important;
+              overflow: hidden !important;
+              aspect-ratio: 1 / 1 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer:nth-child(n+10) {
+              display: none !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer .image-wrapper,
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer ytmusic-thumbnail-renderer,
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer img {
+              width: 100% !important;
+              height: 100% !important;
+              object-fit: cover !important;
+              border-radius: 12px !important;
+            }
+            /* Hide oversized white play button overlay on the 3x3 Speed Dial tiles */
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer ytmusic-play-button-renderer,
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer ytmusic-item-thumbnail-overlay-renderer {
+              display: none !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer .details {
+              position: absolute !important;
+              left: 0 !important;
+              right: 0 !important;
+              bottom: 0 !important;
+              margin: 0 !important;
+              padding: 20px 6px 5px !important;
+              background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.86) 100%) !important;
+              pointer-events: none !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer .title {
+              font-size: 11px !important;
+              line-height: 1.2 !important;
+              font-weight: 600 !important;
+              color: #ffffff !important;
+              white-space: nowrap !important;
+              overflow: hidden !important;
+              text-overflow: ellipsis !important;
+              display: block !important;
+            }
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer .subtitle,
+            body.horizon-home-page ytmusic-carousel-shelf-renderer:first-of-type ytmusic-two-row-item-renderer ytmusic-menu-renderer {
+              display: none !important;
+            }
+            /* Hide carousel prev/next arrow buttons in mobile layout */
+            ytmusic-carousel-shelf-renderer #previous-items-button,
+            ytmusic-carousel-shelf-renderer #next-items-button {
+              display: none !important;
+            }
+        """.trimIndent()
+    }
+
     fun sanitizeHex(hex: String): String {
         val cleaned = hex.trim().removePrefix("#")
         return if (cleaned.matches(Regex("^[0-9a-fA-F]{6}$"))) "#$cleaned" else "#38BDF8"

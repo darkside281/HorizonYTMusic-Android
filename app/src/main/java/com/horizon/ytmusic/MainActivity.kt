@@ -45,11 +45,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.horizon.ytmusic.data.AppUpdater
 import com.horizon.ytmusic.data.EqPreset
 import com.horizon.ytmusic.data.LyricsResult
 import com.horizon.ytmusic.data.PlaybackInfo
 import com.horizon.ytmusic.data.ThemeCssGenerator
+import com.horizon.ytmusic.data.UpdateState
 import com.horizon.ytmusic.media.HorizonPlaybackService
+import com.horizon.ytmusic.ui.HorizonBottomNavBar
 import com.horizon.ytmusic.ui.HorizonRemoteMiniBar
 import com.horizon.ytmusic.ui.HorizonStudioSheet
 import com.horizon.ytmusic.ui.theme.HorizonSlate
@@ -65,6 +68,7 @@ class MainActivity : ComponentActivity() {
 
     private var webView: BackgroundWebView? = null
     private var isStudioOpen by mutableStateOf(false)
+    private var currentPageUrl by mutableStateOf("https://music.youtube.com")
     private var pendingStatsImportMode: String = "merge"
     private var pendingHandoffTitle: String? = null
     private var pendingHandoffResumeSec: Double = 0.0
@@ -170,6 +174,12 @@ class MainActivity : ComponentActivity() {
                 var remoteBarCollapsed by remember { mutableStateOf(false) }
                 var remoteBarDismissed by remember { mutableStateOf(false) }
                 var lyricsUseRemotePref by remember { mutableStateOf<Boolean?>(null) }
+                var updateState by remember { mutableStateOf(UpdateState()) }
+
+                // Silently check GitHub Releases for a newer APK on startup
+                LaunchedEffect(Unit) {
+                    updateState = AppUpdater.checkForUpdate()
+                }
 
                 // Pick the active paired PC (preferring one currently playing) for remote bar & remote lyrics
                 val activeRemotePeerAndStatus = remember(discoveredPeers, peerStatuses, settings.pairedPins) {
@@ -221,6 +231,7 @@ class MainActivity : ComponentActivity() {
                     settings.progressBarCustomHex,
                     settings.autoDismissStillListening,
                     settings.backgroundPlayback,
+                    settings.mobileAppLayout,
                     albumRgb,
                 ) {
                     webView?.let { wv ->
@@ -302,6 +313,22 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                         )
                     }
+
+                    // Native Bottom Navigation Bar (Home / Search / Library) when Mobile App Layout is enabled
+                    if (settings.mobileAppLayout) {
+                        HorizonBottomNavBar(
+                            currentUrl = currentPageUrl,
+                            onNavigateHome = {
+                                webView?.loadUrl("https://music.youtube.com/")
+                            },
+                            onNavigateSearch = {
+                                HorizonInjector.openSearch(webView)
+                            },
+                            onNavigateLibrary = {
+                                webView?.loadUrl("https://music.youtube.com/library")
+                            },
+                        )
+                    }
                 }
 
                 if (isStudioOpen) {
@@ -321,7 +348,49 @@ class MainActivity : ComponentActivity() {
                             connectPort = connectPort,
                             discoveredPeers = discoveredPeers,
                             peerStatuses = peerStatuses,
+                            updateState = updateState,
                             onDismiss = { isStudioOpen = false },
+                            onCheckForUpdate = {
+                                uiScope.launch {
+                                    updateState = updateState.copy(checking = true, statusMessage = "Checking GitHub Releases...")
+                                    updateState = AppUpdater.checkForUpdate()
+                                }
+                            },
+                            onDownloadAndInstallUpdate = {
+                                val url = updateState.downloadUrl
+                                if (url.isNotBlank() && !updateState.downloading) {
+                                    uiScope.launch {
+                                        updateState = updateState.copy(
+                                            downloading = true,
+                                            downloadProgress = 0f,
+                                            statusMessage = "Downloading v${updateState.latestVersion}...",
+                                        )
+                                        AppUpdater.downloadApk(this@MainActivity, url) { prog ->
+                                            updateState = updateState.copy(downloadProgress = prog)
+                                        }.onSuccess { apkFile ->
+                                            updateState = updateState.copy(
+                                                downloading = false,
+                                                downloadProgress = 1f,
+                                                statusMessage = "Ready to install v${updateState.latestVersion}",
+                                            )
+                                            val launched = AppUpdater.launchInstaller(this@MainActivity, apkFile)
+                                            if (!launched) {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "Allow Horizon YT Music to install updates, then tap Download & Install again.",
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
+                                        }.onFailure { err ->
+                                            updateState = updateState.copy(
+                                                downloading = false,
+                                                statusMessage = "Download failed: ${err.message}",
+                                            )
+                                            Toast.makeText(this@MainActivity, "Update failed: ${err.message}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            },
                             onSelectLyricsSource = { useRemote -> lyricsUseRemotePref = useRemote },
                             onSeekTo = { sec ->
                                 val remotePeer = activeRemotePeerAndStatus?.first
@@ -357,6 +426,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onToggleAutoDismiss = { enabled ->
                                 app.prefsStore.update { it.copy(autoDismissStillListening = enabled) }
+                            },
+                            onToggleMobileAppLayout = { enabled ->
+                                app.prefsStore.update { it.copy(mobileAppLayout = enabled) }
                             },
                             onToggleEq = { enabled ->
                                 app.prefsStore.update { it.copy(eqEnabled = enabled) }
@@ -552,6 +624,7 @@ class MainActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     CookieManager.getInstance().flush()
+                    if (url != null) currentPageUrl = url
                     if (view != null && url?.contains("music.youtube.com") == true) {
                         applyThemeAndBridge(
                             view,
@@ -570,6 +643,7 @@ class MainActivity : ComponentActivity() {
 
                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                     super.doUpdateVisitedHistory(view, url, isReload)
+                    if (url != null) currentPageUrl = url
                     if (view != null && url?.contains("music.youtube.com") == true) {
                         applyThemeAndBridge(
                             view,
@@ -652,8 +726,13 @@ class MainActivity : ComponentActivity() {
         settings: com.horizon.ytmusic.data.HorizonSettings,
         albumRgb: Triple<Int, Int, Int>,
     ) {
-        HorizonInjector.injectBridgeScript(wv, settings.autoDismissStillListening)
+        HorizonInjector.injectBridgeScript(
+            wv,
+            settings.autoDismissStillListening,
+            settings.mobileAppLayout,
+        )
         val themeCss = ThemeCssGenerator.buildThemeCss(settings.themePreset, albumRgb)
+        val mobileCss = ThemeCssGenerator.buildMobileAppLayoutCss(settings.mobileAppLayout)
         val progSpec = ThemeCssGenerator.resolveProgressBarColors(
             progressPreset = settings.progressBarPreset,
             customHex = settings.progressBarCustomHex,
@@ -667,6 +746,7 @@ class MainActivity : ComponentActivity() {
             albumRgb = albumRgb,
         )
         HorizonInjector.injectCss(wv, "horizon-theme-css", themeCss)
+        HorizonInjector.injectCss(wv, "horizon-mobile-layout-css", mobileCss)
         HorizonInjector.injectCss(wv, "horizon-progress-css", progCss)
         HorizonInjector.applyProgressBarJs(wv, progSpec.bg, progSpec.knob, progSpec.stops)
     }
