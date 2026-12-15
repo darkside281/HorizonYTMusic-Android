@@ -27,7 +27,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -49,7 +51,6 @@ import com.horizon.ytmusic.data.PlaybackInfo
 import com.horizon.ytmusic.data.ThemeCssGenerator
 import com.horizon.ytmusic.media.HorizonPlaybackService
 import com.horizon.ytmusic.ui.HorizonRemoteMiniBar
-import com.horizon.ytmusic.ui.HorizonStudioPill
 import com.horizon.ytmusic.ui.HorizonStudioSheet
 import com.horizon.ytmusic.ui.theme.HorizonSlate
 import com.horizon.ytmusic.ui.theme.HorizonTheme
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
                 var lyricsRefreshNonce by remember { mutableStateOf(0) }
                 var artistLogoUrl by remember { mutableStateOf<String?>(null) }
                 var remoteBarCollapsed by remember { mutableStateOf(false) }
+                var remoteBarDismissed by remember { mutableStateOf(false) }
                 var lyricsUseRemotePref by remember { mutableStateOf<Boolean?>(null) }
 
                 // Pick the active paired PC (preferring one currently playing) for remote bar & remote lyrics
@@ -177,6 +179,13 @@ class MainActivity : ComponentActivity() {
                         if (st != null && st.title.isNotBlank()) p to st else null
                     }
                     withTrack.firstOrNull { it.second.playing } ?: withTrack.firstOrNull()
+                }
+
+                // Re-show the remote bar automatically if the PC starts playing a track
+                LaunchedEffect(activeRemotePeerAndStatus?.second?.playing, activeRemotePeerAndStatus?.second?.title) {
+                    if (activeRemotePeerAndStatus?.second?.playing == true) {
+                        remoteBarDismissed = false
+                    }
                 }
 
                 // Auto-follow PC lyrics if phone isn't playing, unless user explicitly chose a source
@@ -238,39 +247,31 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(HorizonSlate)
                         .systemBarsPadding()
                         .imePadding(),
                 ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            createConfiguredWebView(ctx, initialUrl).also { wv ->
-                                webView = wv
-                                app.playbackController.attachWebView(wv)
-                            }
-                        },
-                    )
-
-                    // Floating Horizon Studio Pill (shifts smoothly above the remote bar when visible)
-                    val studioBottomPadding = when {
-                        activeRemotePeerAndStatus == null -> 78.dp
-                        remoteBarCollapsed -> 124.dp
-                        else -> 214.dp
-                    }
-                    HorizonStudioPill(
-                        isPlaying = playbackInfo.isPlaying || (activeRemotePeerAndStatus?.second?.playing == true),
-                        onClick = { isStudioOpen = true },
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 14.dp, bottom = studioBottomPadding),
-                    )
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                createConfiguredWebView(ctx, initialUrl).also { wv ->
+                                    webView = wv
+                                    app.playbackController.attachWebView(wv)
+                                }
+                            },
+                        )
+                    }
 
-                    // Floating Horizon Connect Remote Bar on the Main View
-                    if (activeRemotePeerAndStatus != null) {
+                    // Docked Horizon Connect Remote Bar cleanly BELOW the WebView (never overlaps player controls)
+                    if (activeRemotePeerAndStatus != null && !remoteBarDismissed) {
                         val (remotePeer, remoteStatus) = activeRemotePeerAndStatus
                         HorizonRemoteMiniBar(
                             peer = remotePeer,
@@ -278,6 +279,7 @@ class MainActivity : ComponentActivity() {
                             phoneIsPlaying = playbackInfo.isPlaying,
                             collapsed = remoteBarCollapsed,
                             onToggleCollapse = { remoteBarCollapsed = !remoteBarCollapsed },
+                            onDismiss = { remoteBarDismissed = true },
                             onOpenConnect = { isStudioOpen = true },
                             onHandoffToPhone = {
                                 uiScope.launch {
@@ -297,13 +299,12 @@ class MainActivity : ComponentActivity() {
                                         }
                                 }
                             },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 10.dp, vertical = 68.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                         )
                     }
+                }
 
-                    if (isStudioOpen) {
+                if (isStudioOpen) {
                         HorizonStudioSheet(
                             playbackInfo = playbackInfo,
                             remotePeer = activeRemotePeerAndStatus?.first,
@@ -448,7 +449,6 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
-                }
             }
         }
     }
@@ -501,6 +501,9 @@ class MainActivity : ComponentActivity() {
                     },
                     onListeningTick = { info ->
                         app.statsRepository.recordListeningTick(info)
+                    },
+                    onOpenStudio = {
+                        runOnUiThread { isStudioOpen = true }
                     },
                 ),
                 "HorizonBridge",

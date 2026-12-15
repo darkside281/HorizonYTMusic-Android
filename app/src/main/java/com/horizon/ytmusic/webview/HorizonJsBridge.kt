@@ -7,7 +7,12 @@ import org.json.JSONObject
 class HorizonJsBridge(
     private val onPlaybackUpdate: (PlaybackInfo) -> Unit,
     private val onListeningTick: (PlaybackInfo) -> Unit,
+    private val onOpenStudio: () -> Unit,
 ) {
+    @JavascriptInterface
+    fun openStudio() {
+        onOpenStudio()
+    }
     @JavascriptInterface
     fun onStateChanged(jsonPayload: String) {
         try {

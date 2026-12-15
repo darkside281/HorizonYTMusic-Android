@@ -396,15 +396,65 @@ object HorizonInjector {
 
               function hideOpenAppButtons() {
                 try {
-                  document.querySelectorAll('button, a, yt-button-renderer, tp-yt-paper-button').forEach(function(node) {
+                  document.querySelectorAll('button, a, yt-button-renderer, tp-yt-paper-button, ytmusic-guide-entry-renderer').forEach(function(node) {
                     if (node.dataset && node.dataset.horizonHidden === 'open-app') return;
                     const txt = (node.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
                     if (txt === 'open app' || txt === 'open in app' || txt === 'get app' || txt === 'get the app') {
-                      const target = node.closest('yt-button-renderer, ytmusic-open-app-button-renderer') || node;
+                      const target = node.closest('ytmusic-guide-entry-renderer, yt-button-renderer, ytmusic-open-app-button-renderer') || node;
                       if (target && target.dataset) target.dataset.horizonHidden = 'open-app';
                       target.style.setProperty('display', 'none', 'important');
                     }
                   });
+                } catch (e) {}
+              }
+
+              function mountNavStudioButton() {
+                try {
+                  const target =
+                    document.querySelector('ytmusic-nav-bar .right-content') ||
+                    document.querySelector('ytmusic-nav-bar #right-content');
+                  if (!target) return;
+
+                  let btn = document.getElementById('horizon-nav-studio-btn');
+                  if (!btn) {
+                    // Use pure DOM APIs (no innerHTML) to satisfy YouTube Music's Trusted Types CSP
+                    btn = document.createElement('button');
+                    btn.id = 'horizon-nav-studio-btn';
+                    btn.type = 'button';
+                    btn.setAttribute('aria-label', 'Open Horizon Studio');
+                    btn.style.cssText =
+                      'position:static !important;display:inline-flex;align-items:center;gap:6px;' +
+                      'height:32px;padding:0 11px;margin-right:10px;border-radius:999px;flex-shrink:0;' +
+                      'cursor:pointer;opacity:0.95;box-shadow:none;' +
+                      'background:rgba(255,255,255,0.08);border:1px solid rgba(94,234,212,0.35);' +
+                      'color:#F1F5F9;font-size:12px;font-weight:600;' +
+                      'font-family:Roboto,system-ui,-apple-system,sans-serif;' +
+                      '-webkit-tap-highlight-color:transparent;';
+
+                    const dot = document.createElement('span');
+                    dot.style.cssText =
+                      'width:8px;height:8px;border-radius:50%;flex-shrink:0;' +
+                      'background:linear-gradient(135deg,#2DD4BF,#38BDF8,#A855F7);' +
+                      'box-shadow:0 0 8px #38BDF8;';
+
+                    const label = document.createElement('span');
+                    label.textContent = 'Studio';
+
+                    btn.appendChild(dot);
+                    btn.appendChild(label);
+
+                    btn.addEventListener('click', function(e) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (window.HorizonBridge && window.HorizonBridge.openStudio) {
+                        window.HorizonBridge.openStudio();
+                      }
+                    });
+                  }
+
+                  if (btn.parentElement !== target) {
+                    target.insertBefore(btn, target.firstChild);
+                  }
                 } catch (e) {}
               }
 
@@ -413,8 +463,10 @@ object HorizonInjector {
                 emitTick();
                 checkStillListening();
                 hideOpenAppButtons();
+                mountNavStudioButton();
               }, 1000);
               hideOpenAppButtons();
+              mountNavStudioButton();
 
               // Also hook media events for instant play/pause feedback
               document.addEventListener('play', emitState, true);

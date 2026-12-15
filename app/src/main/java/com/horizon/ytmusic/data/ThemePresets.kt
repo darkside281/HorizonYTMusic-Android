@@ -15,7 +15,7 @@ object ThemeCssGenerator {
               --ytmd-blur: 20px;
               --ytmd-tint-alpha: 0.30;
             }
-            /* Hide mobile "Open App" / "Get the app" prompts */
+            /* Hide mobile "Open App" / "Get the app" prompts including left rail entry */
             ytmusic-open-app-button-renderer,
             .open-app-button,
             ytmusic-mealbar-promo-renderer,
@@ -28,6 +28,26 @@ object ThemeCssGenerator {
             a[aria-label*="Get the app" i],
             [data-horizon-hidden="open-app"] {
               display: none !important;
+            }
+
+            /* Hide the persistent left mini-guide strip (Home/Explore/Library/Open app are still in the ☰ menu)
+               and reclaim full-width edge-to-edge content on phones & tablets */
+            #mini-guide-background,
+            ytmusic-app-layout #mini-guide,
+            #mini-guide,
+            ytmusic-mini-guide-renderer {
+              display: none !important;
+              width: 0px !important;
+            }
+            ytmusic-app-layout {
+              --ytmusic-mini-guide-width: 0px !important;
+            }
+            ytmusic-app-layout:not([guide-persistent-and-open]) {
+              --ytmusic-guide-width: 0px !important;
+            }
+            ytmusic-app-layout:not([guide-persistent-and-open]) #content,
+            ytmusic-app-layout:not([guide-persistent-and-open]) #browse-page {
+              margin-left: 0px !important;
             }
         """.trimIndent()
 

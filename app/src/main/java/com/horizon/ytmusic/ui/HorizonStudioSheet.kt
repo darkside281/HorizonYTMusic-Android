@@ -1534,6 +1534,7 @@ fun HorizonRemoteMiniBar(
     phoneIsPlaying: Boolean,
     collapsed: Boolean,
     onToggleCollapse: () -> Unit,
+    onDismiss: () -> Unit,
     onOpenConnect: () -> Unit,
     onHandoffToPhone: () -> Unit,
     onHandoffToPc: () -> Unit,
@@ -1709,6 +1710,17 @@ fun HorizonRemoteMiniBar(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(24.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hide remote bar",
+                                tint = TextMuted,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                 }
 
@@ -1830,28 +1842,28 @@ fun HorizonStudioPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = HorizonNight.copy(alpha = 0.88f),
+        color = HorizonNight.copy(alpha = 0.84f),
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.horizontalGradient(listOf(AuroraTeal, AuroraSky, AuroraViolet)),
         ),
-        shadowElevation = 8.dp,
+        shadowElevation = 4.dp,
         modifier = modifier,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.AutoAwesome,
                 contentDescription = "Open Horizon Studio",
                 tint = AuroraTeal,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(14.dp),
             )
             Text(
                 text = "Studio",
-                fontSize = 12.5.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
             )
