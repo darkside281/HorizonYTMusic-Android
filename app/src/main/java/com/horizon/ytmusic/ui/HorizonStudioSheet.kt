@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -121,6 +122,7 @@ private enum class StudioTab(val label: String, val icon: ImageVector) {
     THEMES("Themes", Icons.Rounded.Palette),
     AUDIO("EQ", Icons.Rounded.Equalizer),
     WRAPPED("Wrapped", Icons.Rounded.BarChart),
+    ABOUT("About", Icons.Rounded.Info),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,6 +157,8 @@ fun HorizonStudioSheet(
     onToggleBackgroundPlayback: (Boolean) -> Unit,
     onToggleAutoDismiss: (Boolean) -> Unit,
     onToggleMobileAppLayout: (Boolean) -> Unit,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onOpenGitHub: () -> Unit,
     onToggleEq: (Boolean) -> Unit,
     onSelectEqPreset: (EqPreset) -> Unit,
     onChangeEqBand: (Int, Float) -> Unit,
@@ -250,13 +254,14 @@ fun HorizonStudioSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Tab bar
+            // Scrollable Tab bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0x55000000))
                     .border(1.dp, HorizonBorder, RoundedCornerShape(14.dp))
+                    .horizontalScroll(rememberScrollState())
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -264,7 +269,6 @@ fun HorizonStudioSheet(
                     val active = selectedTab == index
                     Row(
                         modifier = Modifier
-                            .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 if (active) {
@@ -274,7 +278,7 @@ fun HorizonStudioSheet(
                                 }
                             )
                             .clickable { selectedTab = index }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -284,10 +288,10 @@ fun HorizonStudioSheet(
                             tint = if (active) HorizonNight else TextMuted,
                             modifier = Modifier.size(14.dp),
                         )
-                        Spacer(Modifier.width(3.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = tab.label,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (active) HorizonNight else TextMuted,
                             maxLines = 1,
@@ -331,15 +335,12 @@ fun HorizonStudioSheet(
                     )
                     StudioTab.THEMES -> ThemesTabContent(
                         settings = settings,
-                        updateState = updateState,
                         onSelectTheme = onSelectTheme,
                         onSelectProgressBar = onSelectProgressBar,
                         onCustomProgressHex = onCustomProgressHex,
                         onToggleBackgroundPlayback = onToggleBackgroundPlayback,
                         onToggleAutoDismiss = onToggleAutoDismiss,
                         onToggleMobileAppLayout = onToggleMobileAppLayout,
-                        onCheckForUpdate = onCheckForUpdate,
-                        onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
                     )
                     StudioTab.AUDIO -> EqualizerTabContent(
                         settings = settings,
@@ -356,6 +357,14 @@ fun HorizonStudioSheet(
                         onMerge = onMergeStats,
                         onReplace = onReplaceStats,
                         onReset = onResetStats,
+                    )
+                    StudioTab.ABOUT -> AboutTabContent(
+                        settings = settings,
+                        updateState = updateState,
+                        onToggleAutoCheckUpdates = onToggleAutoCheckUpdates,
+                        onCheckForUpdate = onCheckForUpdate,
+                        onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
+                        onOpenGitHub = onOpenGitHub,
                     )
                 }
             }
@@ -670,15 +679,12 @@ private fun LyricsTabContent(
 @Composable
 private fun ThemesTabContent(
     settings: HorizonSettings,
-    updateState: UpdateState,
     onSelectTheme: (ThemePreset) -> Unit,
     onSelectProgressBar: (ProgressBarPreset) -> Unit,
     onCustomProgressHex: (String) -> Unit,
     onToggleBackgroundPlayback: (Boolean) -> Unit,
     onToggleAutoDismiss: (Boolean) -> Unit,
     onToggleMobileAppLayout: (Boolean) -> Unit,
-    onCheckForUpdate: () -> Unit,
-    onDownloadAndInstallUpdate: () -> Unit,
 ) {
     var hexInput by remember(settings.progressBarCustomHex) { mutableStateOf(settings.progressBarCustomHex) }
 
@@ -814,10 +820,114 @@ private fun ThemesTabContent(
             checked = settings.autoDismissStillListening,
             onCheckedChange = onToggleAutoDismiss,
         )
+        Spacer(Modifier.height(16.dp))
+    }
+}
 
-        Spacer(Modifier.height(4.dp))
-        SectionLabel("GITHUB SELF-UPDATER")
+@Composable
+private fun AboutTabContent(
+    settings: HorizonSettings,
+    updateState: UpdateState,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: () -> Unit,
+    onOpenGitHub: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Brand Hero Card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = HorizonCard,
+            border = BorderStroke(1.dp, HorizonBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(listOf(HorizonIndigo, HorizonSlate, HorizonTealDeep))
+                        )
+                        .border(
+                            1.dp,
+                            Brush.horizontalGradient(listOf(AuroraTeal, AuroraSky, AuroraViolet)),
+                            RoundedCornerShape(14.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = AuroraTeal,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Horizon YT Music",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AuroraSky.copy(alpha = 0.2f))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "v${updateState.currentVersion} · Android Companion",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AuroraTeal,
+                        )
+                    }
+                }
+            }
+        }
 
+        // About Brief
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = HorizonCard,
+            border = BorderStroke(1.dp, Color(0x18FFFFFF)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "A lightweight Android companion to Horizon YT Music for Linux & Windows — featuring Aurora themes, background playback with lock-screen & Bluetooth controls, LRCLIB live synced lyrics, TheAudioDB artist logos, a native 5-band equalizer, 100% local Private Wrapped stats, and zero-cloud Horizon Connect LAN remote control & sync.",
+                    fontSize = 12.5.sp,
+                    color = TextPrimary.copy(alpha = 0.9f),
+                    lineHeight = 18.sp,
+                )
+                OutlinedButton(
+                    onClick = onOpenGitHub,
+                    border = BorderStroke(1.dp, HorizonBorder),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("View on GitHub", fontSize = 12.sp, color = AuroraSky, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        SectionLabel("APP UPDATES")
+
+        // Manual (default) vs Automatic update check mode
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = HorizonCard,
@@ -829,34 +939,68 @@ private fun ThemesTabContent(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Text(
+                    text = "Update Check Mode",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = !settings.autoCheckUpdates,
+                        onClick = { onToggleAutoCheckUpdates(false) },
+                        label = { Text("Manual (Default)", fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AuroraSky.copy(alpha = 0.24f),
+                            selectedLabelColor = AuroraTeal,
+                        ),
+                    )
+                    FilterChip(
+                        selected = settings.autoCheckUpdates,
+                        onClick = { onToggleAutoCheckUpdates(true) },
+                        label = { Text("Automatic", fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AuroraTeal.copy(alpha = 0.24f),
+                            selectedLabelColor = AuroraTeal,
+                        ),
+                    )
+                }
+                Text(
+                    text = if (settings.autoCheckUpdates) {
+                        "Automatically checks GitHub Releases on startup and notifies you when a newer APK is ready."
+                    } else {
+                        "Only checks GitHub Releases when you tap Check for Updates below."
+                    },
+                    fontSize = 11.sp,
+                    color = TextMuted,
+                    lineHeight = 15.sp,
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Horizon YT Music v${updateState.currentVersion}",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                        )
-                        Text(
-                            text = updateState.statusMessage.ifBlank { "Check GitHub Releases for newer APKs" },
-                            fontSize = 11.5.sp,
-                            color = if (updateState.hasUpdate) AuroraTeal else TextMuted,
-                        )
-                    }
+                    Text(
+                        text = updateState.statusMessage.ifBlank { "Installed: v${updateState.currentVersion}" },
+                        fontSize = 11.5.sp,
+                        color = if (updateState.hasUpdate) AuroraTeal else TextMuted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = onCheckForUpdate,
                         enabled = !updateState.checking && !updateState.downloading,
                         border = BorderStroke(1.dp, HorizonBorder),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
-                            text = if (updateState.checking) "Checking..." else "Check",
+                            text = if (updateState.checking) "Checking..." else "Check for Updates",
                             fontSize = 11.5.sp,
                             color = TextPrimary,
                         )

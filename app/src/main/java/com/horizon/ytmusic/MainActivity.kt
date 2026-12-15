@@ -176,9 +176,11 @@ class MainActivity : ComponentActivity() {
                 var lyricsUseRemotePref by remember { mutableStateOf<Boolean?>(null) }
                 var updateState by remember { mutableStateOf(UpdateState()) }
 
-                // Silently check GitHub Releases for a newer APK on startup
-                LaunchedEffect(Unit) {
-                    updateState = AppUpdater.checkForUpdate()
+                // Silently check GitHub Releases on startup only when Automatic updates are enabled
+                LaunchedEffect(settings.autoCheckUpdates) {
+                    if (settings.autoCheckUpdates) {
+                        updateState = AppUpdater.checkForUpdate()
+                    }
                 }
 
                 // Pick the active paired PC (preferring one currently playing) for remote bar & remote lyrics
@@ -429,6 +431,20 @@ class MainActivity : ComponentActivity() {
                             },
                             onToggleMobileAppLayout = { enabled ->
                                 app.prefsStore.update { it.copy(mobileAppLayout = enabled) }
+                            },
+                            onToggleAutoCheckUpdates = { enabled ->
+                                app.prefsStore.update { it.copy(autoCheckUpdates = enabled) }
+                            },
+                            onOpenGitHub = {
+                                try {
+                                    startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://github.com/darkside281/HorizonYTMusic-Android"),
+                                        )
+                                    )
+                                } catch (_: Throwable) {
+                                }
                             },
                             onToggleEq = { enabled ->
                                 app.prefsStore.update { it.copy(eqEnabled = enabled) }

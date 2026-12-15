@@ -17,6 +17,7 @@ data class HorizonSettings(
     val backgroundPlayback: Boolean = true,
     val autoDismissStillListening: Boolean = true,
     val mobileAppLayout: Boolean = false,
+    val autoCheckUpdates: Boolean = false,
     val eqEnabled: Boolean = false,
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqBandGainsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
@@ -64,6 +65,7 @@ class PrefsStore(context: Context) {
             backgroundPlayback = prefs.getBoolean("background_playback", true),
             autoDismissStillListening = prefs.getBoolean("auto_dismiss_still_listening", true),
             mobileAppLayout = prefs.getBoolean("mobile_app_layout", false),
+            autoCheckUpdates = prefs.getBoolean("auto_check_updates", false),
             eqEnabled = prefs.getBoolean("eq_enabled", false),
             eqPreset = EqPreset.fromId(prefs.getString("eq_preset", EqPreset.FLAT.id)),
             eqBandGainsDb = bands,
@@ -112,6 +114,7 @@ class PrefsStore(context: Context) {
             .putBoolean("background_playback", next.backgroundPlayback)
             .putBoolean("auto_dismiss_still_listening", next.autoDismissStillListening)
             .putBoolean("mobile_app_layout", next.mobileAppLayout)
+            .putBoolean("auto_check_updates", next.autoCheckUpdates)
             .putBoolean("eq_enabled", next.eqEnabled)
             .putString("eq_preset", next.eqPreset.id)
             .putString("eq_bands", next.eqBandGainsDb.joinToString(","))
