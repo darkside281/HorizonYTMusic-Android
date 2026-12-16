@@ -133,9 +133,6 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
 
         val app = HorizonApp.instance
-        if (app.prefsStore.settings.value.backgroundPlayback) {
-            HorizonPlaybackService.start(this)
-        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -226,6 +223,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Start Foreground Media Service only when audio is actively playing
+                LaunchedEffect(playbackInfo.isPlaying, settings.backgroundPlayback) {
+                    webView?.keepAliveInBackground = settings.backgroundPlayback && playbackInfo.isPlaying
+                    if (playbackInfo.isPlaying && settings.backgroundPlayback) {
+                        HorizonPlaybackService.start(this@MainActivity)
+                    }
+                }
+
+                // Only enable 250ms lyric-sync JS polling while Horizon Studio is open
+                LaunchedEffect(isStudioOpen) {
+                    HorizonInjector.setRuntimeFlags(webView, foreground = true, studioOpen = isStudioOpen)
+                }
+
                 // Apply theme & progress bar CSS whenever settings or album art color change
                 LaunchedEffect(
                     settings.themePreset,
@@ -237,7 +247,7 @@ class MainActivity : ComponentActivity() {
                     albumRgb,
                 ) {
                     webView?.let { wv ->
-                        wv.keepAliveInBackground = settings.backgroundPlayback
+                        wv.keepAliveInBackground = settings.backgroundPlayback && playbackInfo.isPlaying
                         applyThemeAndBridge(wv, settings, albumRgb)
                     }
                 }
@@ -775,18 +785,49 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        val app = HorizonApp.instance
+        if (app.prefsStore.settings.value.connectEnabled) {
+            app.connectManager.start()
+        }
+        webView?.let { wv ->
+            wv.onResume()
+            wv.resumeTimers()
+            HorizonInjector.setRuntimeFlags(wv, foreground = true, studioOpen = isStudioOpen)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val app = HorizonApp.instance
+        // Release MulticastLock + stop UDP/HTTP LAN timers whenever app is backgrounded
+        app.connectManager.stop()
+        HorizonInjector.setRuntimeFlags(webView, foreground = false, studioOpen = false)
+
+        val isActivelyPlaying = app.playbackController.playbackInfo.value.isPlaying
+        val allowBgAudio = app.prefsStore.settings.value.backgroundPlayback
+        if (!isActivelyPlaying || !allowBgAudio) {
+            // Pause Chromium renderer & timers completely when idle so Android Doze sleeps cleanly
+            webView?.keepAliveInBackground = false
+            webView?.onPause()
+            webView?.pauseTimers()
+            HorizonPlaybackService.stop(this)
+        } else {
+            webView?.keepAliveInBackground = true
+            HorizonPlaybackService.start(this)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         CookieManager.getInstance().flush()
-        // Intentionally do NOT call webView.onPause() when background playback is enabled
-        if (!HorizonApp.instance.prefsStore.settings.value.backgroundPlayback) {
-            webView?.onPause()
-        }
     }
 
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        webView?.resumeTimers()
     }
 
     override fun onDestroy() {

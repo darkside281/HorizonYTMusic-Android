@@ -45,10 +45,10 @@ class HorizonPlaybackService : Service() {
     private lateinit var notificationManager: NotificationManager
 
     private var wakeLock: PowerManager.WakeLock? = null
-
     private var lastArtworkUrl: String = ""
     private var currentArtworkBitmap: Bitmap? = null
     private var isForegroundStarted = false
+    private var idleStopJob: kotlinx.coroutines.Job? = null
 
     private val controller: PlaybackController
         get() = HorizonApp.instance.playbackController
@@ -137,9 +137,22 @@ class HorizonPlaybackService : Service() {
         // Chromium WebView manages Android AudioFocus internally; requesting AUDIOFOCUS_GAIN
         // here would steal focus from WebView and cause immediate auto-pause.
         if (info.isPlaying) {
+            idleStopJob?.cancel()
+            idleStopJob = null
             acquireWakeLock()
         } else {
             releaseWakeLock()
+            // If paused/idle for 60 seconds, stop foreground service so Android Doze can sleep
+            if (idleStopJob == null || idleStopJob?.isActive != true) {
+                idleStopJob = serviceScope.launch {
+                    kotlinx.coroutines.delay(60_000L)
+                    if (!controller.playbackInfo.value.isPlaying) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        isForegroundStarted = false
+                        stopSelf()
+                    }
+                }
+            }
         }
 
         if (info.artworkUrl.isNotBlank() && info.artworkUrl != lastArtworkUrl) {
@@ -287,7 +300,7 @@ class HorizonPlaybackService : Service() {
         if (!isForegroundStarted) {
             updateMediaSessionAndNotification(controller.playbackInfo.value)
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

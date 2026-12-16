@@ -41,9 +41,8 @@ class HorizonApp : Application() {
             playbackController = playbackController,
             statsRepository = statsRepository,
         )
-        if (prefsStore.settings.value.connectEnabled) {
-            connectManager.start()
-        }
+        // HorizonConnectManager is started/stopped in MainActivity onStart/onStop
+        // so WifiManager.MulticastLock and UDP/HTTP timers never drain battery in the background.
     }
 
     companion object {

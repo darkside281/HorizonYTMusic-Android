@@ -387,18 +387,17 @@ object HorizonInjector {
                 walkShadowHosts(document);
               };
 
-              // 250ms smooth position sync for live lyrics & MediaSession
+              window.__horizonAppForeground = true;
+              window.__horizonStudioOpen = false;
+
+              // 250ms smooth position sync ONLY while Horizon Studio (Lyrics) is open and playing
               setInterval(function() {
+                if (!window.__horizonStudioOpen) return;
                 const video = getVideo();
                 if (video && !video.paused && !video.ended) {
                   emitState();
                 }
               }, 250);
-
-              // Periodically attach shadow CSS if YouTube Music mounts a new player bar
-              setInterval(function() {
-                if (window.__horizonApplyProgress) window.__horizonApplyProgress(false);
-              }, 2000);
 
               function hideOpenAppButtons() {
                 try {
@@ -496,14 +495,24 @@ object HorizonInjector {
                 } catch (e) {}
               }
 
-              // 1-second heartbeat for Private Wrapped listening ticks & idle prompt guard
+              // Lightweight 1-second heartbeat ONLY while audio is playing (Private Wrapped ticks)
               setInterval(function() {
-                emitTick();
-                checkStillListening();
+                const video = getVideo();
+                if (video && !video.paused && !video.ended) {
+                  emitTick();
+                  checkStillListening();
+                }
+              }, 1000);
+
+              // Calm 4-second UI maintenance ONLY while app is in foreground (zero background DOM scanning)
+              setInterval(function() {
+                if (!window.__horizonAppForeground) return;
                 hideOpenAppButtons();
                 mountNavStudioButton();
                 updatePageBodyClass();
-              }, 1000);
+                if (window.__horizonApplyProgress) window.__horizonApplyProgress(false);
+              }, 4000);
+
               hideOpenAppButtons();
               mountNavStudioButton();
               updatePageBodyClass();
@@ -583,6 +592,16 @@ object HorizonInjector {
         wv.post {
             wv.requestFocus()
             wv.evaluateJavascript(js, null)
+        }
+    }
+
+    fun setRuntimeFlags(webView: WebView?, foreground: Boolean, studioOpen: Boolean) {
+        val wv = webView ?: return
+        wv.post {
+            wv.evaluateJavascript(
+                "window.__horizonAppForeground = $foreground; window.__horizonStudioOpen = $studioOpen;",
+                null,
+            )
         }
     }
 

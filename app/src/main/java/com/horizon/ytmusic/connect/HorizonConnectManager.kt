@@ -533,7 +533,7 @@ class HorizonConnectManager(
                     val pin = pairedPins[peer.deviceId] ?: continue
                     fetchPeerStatus(peer, pin)
                 }
-                delay(1000)
+                delay(2000)
             }
         }
     }
