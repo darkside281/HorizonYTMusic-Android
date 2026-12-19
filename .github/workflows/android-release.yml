@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -65,7 +67,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          PREV_TAG=$(git tag --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## What's Changed in $TAG"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..${TAG}" --no-merges --pretty=format:"- %s (\`%h\`)"
+            else
+              git log "$TAG" -n 15 --no-merges --pretty=format:"- %s (\`%h\`)"
+            fi
+            echo ""
+            echo ""
+            echo "### How to Install / Update"
+            echo "- **In-app update:** Open **Studio → About → Check for Updates → Download & Install**."
+            echo "- **Manual install:** Download \`Horizon-YT-Music-Android.apk\` below and install it on your Android 8.0+ device."
+            if [ -n "$PREV_TAG" ]; then
+              echo ""
+              echo "**Full Changelog:** https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${TAG}"
+            fi
+          } > "$NOTES_FILE"
+
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Horizon YT Music $TAG" --generate-notes
+            gh release create "$TAG" --title "Horizon YT Music $TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
           fi
           gh release upload "$TAG" Horizon-YT-Music-Android.apk --clobber
