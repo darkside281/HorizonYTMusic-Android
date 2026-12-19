@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -625,20 +626,69 @@ class MainActivity : ComponentActivity() {
             }
 
             webViewClient = object : WebViewClient() {
+                private var inSignInFlow = false
+
+                private fun hasYouTubeAuthCookie(): Boolean {
+                    val cookies = CookieManager.getInstance().getCookie("https://music.youtube.com").orEmpty()
+                    return cookies.contains("SAPISID=") ||
+                        cookies.contains("__Secure-3PAPISID=") ||
+                        cookies.contains("LOGIN_INFO=")
+                }
+
+                private fun isAllowedAuthOrMusicHost(host: String): Boolean {
+                    return host.endsWith("youtube.com") ||
+                        host.endsWith("youtu.be") ||
+                        host.endsWith("googleusercontent.com") ||
+                        host.endsWith("gstatic.com") ||
+                        host.endsWith("googleapis.com") ||
+                        host == "google.com" ||
+                        host.endsWith(".google.com") ||
+                        host.matches(Regex("""^(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2})?$"""))
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?,
                 ): Boolean {
                     val uri = request?.url ?: return false
+                    val scheme = uri.scheme?.lowercase().orEmpty()
                     val host = uri.host?.lowercase().orEmpty()
-                    val isAllowedInApp = host.endsWith("youtube.com") ||
-                        host.endsWith("google.com") ||
-                        host.endsWith("googleusercontent.com") ||
-                        host.endsWith("gstatic.com") ||
-                        host.endsWith("youtu.be")
-                    if (isAllowedInApp) {
+
+                    // Handle Android intent:// or vnd.youtube:// deep links triggered during sign-in
+                    // instead of letting WebView throw ERR_UNKNOWN_URL_SCHEME
+                    if (scheme != "http" && scheme != "https") {
+                        CookieManager.getInstance().flush()
+                        if (scheme == "intent") {
+                            try {
+                                val parsed = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                                val fallback = parsed.getStringExtra("browser_fallback_url")
+                                if (!fallback.isNullOrBlank() && fallback.startsWith("https://")) {
+                                    view?.loadUrl(fallback)
+                                    return true
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        if (host.endsWith("youtube.com") || uri.toString().contains("youtube", ignoreCase = true)) {
+                            inSignInFlow = false
+                            view?.loadUrl("https://music.youtube.com")
+                            return true
+                        }
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        } catch (_: Throwable) {
+                        }
+                        return true
+                    }
+
+                    if (host.startsWith("accounts.google.") || host == "accounts.youtube.com") {
+                        inSignInFlow = true
+                    }
+
+                    if (isAllowedAuthOrMusicHost(host)) {
                         return false
                     }
+
                     // Open unrelated external links in default browser
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -647,18 +697,53 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
 
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?,
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame != true) return
+                    val failedUrl = request.url?.toString().orEmpty()
+                    val host = request.url?.host?.lowercase().orEmpty()
+                    val isAuthOrYoutube = host.endsWith("youtube.com") || host.startsWith("accounts.google.")
+                    if (isAuthOrYoutube && (inSignInFlow || hasYouTubeAuthCookie())) {
+                        CookieManager.getInstance().flush()
+                        inSignInFlow = false
+                        if (!failedUrl.startsWith("https://music.youtube.com")) {
+                            view?.post { view.loadUrl("https://music.youtube.com") }
+                        }
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     CookieManager.getInstance().flush()
                     if (url != null) currentPageUrl = url
-                    if (view != null && url?.contains("music.youtube.com") == true) {
+
+                    val uri = url?.let { Uri.parse(it) }
+                    val host = uri?.host?.lowercase().orEmpty()
+                    val path = uri?.path.orEmpty()
+
+                    // If Google Sign-In bounced onto www.youtube.com or m.youtube.com instead of music.youtube.com,
+                    // seamlessly return to Horizon YT Music with the fresh session cookies
+                    if (inSignInFlow && (host == "www.youtube.com" || host == "m.youtube.com") &&
+                        (path == "/" || path.isEmpty() || path.startsWith("/signin") || hasYouTubeAuthCookie())
+                    ) {
+                        inSignInFlow = false
+                        view?.post { view.loadUrl("https://music.youtube.com") }
+                        return
+                    }
+
+                    if (view != null && host == "music.youtube.com") {
+                        inSignInFlow = false
                         applyThemeAndBridge(
                             view,
                             app.prefsStore.settings.value,
                             app.playbackController.albumColorRgb.value,
                         )
                         val handoffTitle = pendingHandoffTitle
-                        if (handoffTitle != null && url.contains("/search")) {
+                        if (handoffTitle != null && url?.contains("/search") == true) {
                             val resumeAt = pendingHandoffResumeSec
                             pendingHandoffTitle = null
                             pendingHandoffResumeSec = 0.0
